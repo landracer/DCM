@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from dayzconfigmaster.config.per_instance_config import (
+    DeploymentOptions,
     InstanceSpawnLoadout,
     ModSettingsOverride,
     PerInstanceConfigManager,
@@ -259,3 +260,22 @@ def test_apply_mission_scoped_mod_settings_override(instance_root: Path) -> None
     target = mission / "expansion" / "MissionSettings.json"
     assert target.exists()
     assert target.read_text(encoding="utf-8") == '{"m_Version": 12}'
+
+
+def test_deployment_options_round_trip(instance_root: Path) -> None:
+    mgr = PerInstanceConfigManager(instance_root)
+    options = DeploymentOptions(
+        deploy_mission_folder=True,
+        merge_blank_mission=True,
+        require_mission_source_for_custom_maps=True,
+        validate_mission_geometry=True,
+        apply_mod_integration=True,
+    )
+    mgr.save_deployment_options(options)
+    loaded = mgr.load_deployment_options()
+    assert loaded.deploy_mission_folder is True
+    assert loaded.merge_blank_mission is True
+    assert loaded.require_mission_source_for_custom_maps is True
+    assert loaded.validate_mission_geometry is True
+    assert loaded.apply_mod_integration is True
+    assert loaded.backup_storage_before_start is True

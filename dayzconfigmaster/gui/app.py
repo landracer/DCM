@@ -20,7 +20,7 @@ import socket
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
-from typing import List, Optional, Dict, Any, Tuple, Set
+from typing import List, Optional, Dict, Any, Tuple, Set, Union, get_type_hints, get_origin, get_args
 
 # Import model classes
 try:
@@ -40,6 +40,7 @@ try:
         get_all_available_maps,
     )
     from ..config.cfg_generator import generate_server_cfg, generate_instance_cfgs, write_cfg_to_file
+    from ..config.per_instance_config import PerInstanceConfigManager, InstanceServerConfig
 except ImportError:
     try:
         from dayzconfigmaster.config.models import (
@@ -58,6 +59,7 @@ except ImportError:
             get_all_available_maps,
         )
         from dayzconfigmaster.config.cfg_generator import generate_server_cfg, generate_instance_cfgs, write_cfg_to_file
+        from dayzconfigmaster.config.per_instance_config import PerInstanceConfigManager, InstanceServerConfig
     except ImportError:
         from config.models import (
             EconomyConfig,
@@ -75,6 +77,7 @@ except ImportError:
             get_all_available_maps,
         )
         from config.cfg_generator import generate_server_cfg, generate_instance_cfgs, write_cfg_to_file
+        from config.per_instance_config import PerInstanceConfigManager, InstanceServerConfig
 
 # Import server controller and log modules
 try:
@@ -97,6 +100,15 @@ try:
     from ..mods.integration import ModIntegrationManager
     from ..mods.settings_discovery import detect_mod_settings_files
     from ..config.spawnabletypes_repair import repair_cfg_spawnable_types
+    from ..config.mission_registry import (
+        is_custom_world,
+        is_stock_world,
+        normalize_world_name,
+        validate_blank_mission_source,
+        validate_active_mission_geometry,
+        merge_blank_mission,
+        deploy_blank_mission_fresh,
+    )
     from ..economy.aircraft_lifetime import ensure_aircraft_lifetime
     from ..economy.types_repair import repair_nominal_values
     from ..utils.memory_guard import setup_memory_safety
@@ -191,6 +203,15 @@ try:
         DeploymentManifestManager,
         compute_quick_skip_status,
     )
+    from dayzconfigmaster.config.mission_registry import (
+        is_custom_world,
+        is_stock_world,
+        normalize_world_name,
+        validate_blank_mission_source,
+        validate_active_mission_geometry,
+        merge_blank_mission,
+        deploy_blank_mission_fresh,
+    )
     from dayzconfigmaster.backups.instance_storage import InstanceStorageBackupManager
     from dayzconfigmaster.backups.players_db import find_players_db, compare_players_dbs, PlayersDbSplicer
     from dayzconfigmaster.backups.map_storage_state import InstanceMapStorageTracker
@@ -206,6 +227,15 @@ except ImportError:
     from config.deployment_manifest import (
         DeploymentManifestManager,
         compute_quick_skip_status,
+    )
+    from config.mission_registry import (
+        is_custom_world,
+        is_stock_world,
+        normalize_world_name,
+        validate_blank_mission_source,
+        validate_active_mission_geometry,
+        merge_blank_mission,
+        deploy_blank_mission_fresh,
     )
     from backups.instance_storage import InstanceStorageBackupManager
     from backups.players_db import find_players_db, compare_players_dbs, PlayersDbSplicer
@@ -575,6 +605,19 @@ class DayzConfigMasterApp:
         self._ban_frame: Optional[ttk.Frame] = None
         self._logs_frame: Optional[ttk.Frame] = None
 
+        # Per-instance server config (Core tab) state.
+        self._core_instance_selector_var: tk.StringVar = tk.StringVar(value="Global Defaults")
+        self._core_instance_selector_combo: Optional[ttk.Combobox] = None
+        self._core_instance_inherit_label: Optional[ttk.Label] = None
+        self._core_field_names: List[str] = []
+        self._core_field_to_attr: Dict[str, str] = {}
+        self._core_field_traces: List[Tuple[tk.StringVar, str]] = []
+        self._core_loading: bool = False
+        self._core_save_after_id: Optional[str] = None
+        self._core_global_field_values: Dict[str, str] = {}
+        self._core_last_selected: str = "Global Defaults"
+        self._core_string_vars: Dict[str, tk.StringVar] = {}
+
         # CRON scheduler for restarts, backups and messages.
         self._event_scheduler: Optional["EventScheduler"] = None
         self._scheduler_enabled_var = tk.BooleanVar(value=False)
@@ -610,7 +653,13 @@ class DayzConfigMasterApp:
         
         print("DayzConfigMaster initialized successfully")
 
-        # Scan for existing DayZ server configuration and ask user to load it
+        # After the UI is fully built, snapshot the native hardcoded defaults
+        # from the Core tab widgets. This is the fall-back baseline used when
+        # no existing serverDZ.cfg is loaded on startup.
+        self._core_capture_global_field_values()
+
+        # Scan for existing DayZ server configuration and ask user to load it.
+        # Loading will overwrite both the widgets and the global baseline.
         self._scan_and_load_existing_config()
 
         # Initialize the scheduler (not started until enabled).
@@ -775,50 +824,6 @@ class DayzConfigMasterApp:
             yield
         finally:
             self._clear_busy()
-
-    def _show_copyable_error(self, title: str, message: str) -> None:
-        """Show an error dialog whose text can be selected and copied.
-
-        Tkinter's messagebox does not allow text selection, which makes it
-        impossible for users to paste long validation errors.  This dialog
-        uses a read-only text widget with a copy-to-clipboard button.
-        """
-        try:
-            dialog = tk.Toplevel(self.root)
-            dialog.title(title)
-            dialog.geometry("800x400")
-            dialog.transient(self.root)
-            dialog.grab_set()
-
-            frame = ttk.Frame(dialog)
-            frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
-
-            text = tk.Text(frame, wrap=tk.WORD, height=15)
-            scrollbar = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=text.yview)
-            text.configure(yscrollcommand=scrollbar.set)
-            text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-            scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-
-            text.insert(tk.END, message)
-            text.config(state=tk.DISABLED)
-
-            button_frame = ttk.Frame(dialog)
-            button_frame.pack(fill=tk.X, padx=10, pady=(0, 10))
-
-            def _copy() -> None:
-                dialog.clipboard_clear()
-                dialog.clipboard_append(message)
-                dialog.update()  # keeps clipboard alive after dialog closes
-
-            ttk.Button(button_frame, text="Copy to Clipboard", command=_copy).pack(side=tk.LEFT, padx=5)
-            ttk.Button(button_frame, text="OK", command=dialog.destroy).pack(side=tk.RIGHT, padx=5)
-
-            dialog.update_idletasks()
-            dialog.lift(self.root)
-        except Exception:
-            # Fall back to a plain messagebox if anything goes wrong building
-            # the custom dialog.
-            messagebox.showerror(title, message)
 
     def _scan_and_load_existing_config(self):
         """
@@ -1561,7 +1566,14 @@ Trader2 {
         )
 
     def _create_server_config_core_content(self, parent: ttk.Frame):
-        """Build the Core serverDZ.cfg settings into a compact two-column grid."""
+        """Build the Core serverDZ.cfg settings into a compact two-column grid.
+
+        The Core tab now edits either the global defaults or a specific
+        instance's overrides.  An instance selector at the top switches the
+        editing context.  Instance-specific values are persisted to
+        ``<instance_root>/dcm_config/server_config.json`` and are merged on top
+        of the global defaults when generating each instance's ``serverDZ.cfg``.
+        """
         canvas = tk.Canvas(parent, borderwidth=0, highlightthickness=0)
         scrollbar = ttk.Scrollbar(parent, orient=tk.VERTICAL, command=canvas.yview)
         canvas.configure(yscrollcommand=scrollbar.set)
@@ -1586,33 +1598,83 @@ Trader2 {
                 ttk.Label(parent_frame, text=info, foreground="gray", font=("Arial", 8)).grid(
                     row=row, column=col * 2 + 1, sticky=tk.E, padx=5)
 
+        # Instance selector for per-instance editing context.
+        self._core_instance_selector_var = tk.StringVar(value="Global Defaults")
+        selector_frame = ttk.LabelFrame(
+            content, text="Editing Context (per-instance overrides)", padding=8
+        )
+        selector_frame.pack(fill=tk.X, padx=5, pady=(5, 0))
+        selector_frame.columnconfigure(1, weight=1)
+
+        ttk.Label(selector_frame, text="Instance:").grid(
+            row=0, column=0, sticky=tk.W, padx=5, pady=2
+        )
+        self._core_instance_selector_combo = ttk.Combobox(
+            selector_frame,
+            textvariable=self._core_instance_selector_var,
+            state="readonly",
+            width=40,
+        )
+        self._core_instance_selector_combo.grid(
+            row=0, column=1, sticky=tk.W, padx=5, pady=2
+        )
+        self._core_instance_selector_combo.bind(
+            "<<ComboboxSelected>>",
+            self._core_switch_core_instance_context,
+        )
+
+        self._core_instance_inherit_label = ttk.Label(
+            selector_frame,
+            text="Editing global defaults. Select an instance to set overrides.",
+            foreground="gray",
+        )
+        self._core_instance_inherit_label.grid(
+            row=1, column=0, columnspan=2, sticky=tk.W, padx=5, pady=(2, 0)
+        )
+
+        ttk.Button(
+            selector_frame,
+            text="Clear Instance Overrides",
+            command=self._clear_selected_instance_core_overrides,
+        ).grid(row=0, column=2, sticky=tk.W, padx=5, pady=2)
+
+        # Profile buttons: save/load/import/export the entire Core page state
+        # (global defaults + every instance's overrides).
+        profile_frame = ttk.Frame(selector_frame)
+        profile_frame.grid(row=2, column=0, columnspan=3, sticky=tk.W, padx=5, pady=(5, 0))
+
+        ttk.Button(profile_frame, text="💾 Save Core Profile", command=self._core_save_profile_dialog).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(profile_frame, text="📂 Load Core Profile", command=self._core_load_profile_dialog).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(profile_frame, text="⬆ Export Core Profile", command=self._core_export_profile_dialog).pack(side=tk.LEFT, padx=(0, 5))
+        ttk.Button(profile_frame, text="⬇ Import Core Profile", command=self._core_import_profile_dialog).pack(side=tk.LEFT, padx=(0, 5))
+
         # Basic settings
         basic = ttk.LabelFrame(content, text="Basic", padding=8)
         basic.pack(fill=tk.X, padx=5, pady=5)
         basic.columnconfigure(1, weight=1)
         basic.columnconfigure(3, weight=1)
 
-        server_name_var = tk.StringVar(value="DayZ Server")
+        server_name_var = self._core_string_vars["Server Name"] = tk.StringVar(value="DayZ Server")
         server_name_entry = ttk.Entry(basic, textvariable=server_name_var)
         _add_field(basic, "Server Name:", server_name_entry, 0, 0)
         self.input_widgets["Server Name"] = (server_name_entry, {"default": "DayZ Server"})
 
-        server_port_var = tk.StringVar(value="2302")
+        server_port_var = self._core_string_vars["Server Port"] = tk.StringVar(value="2302")
         server_port_entry = ttk.Entry(basic, width=12, textvariable=server_port_var)
         _add_field(basic, "Port:", server_port_entry, 0, 1)
         self.input_widgets["Server Port"] = (server_port_entry, {"min": 1024, "max": 65535, "default": "2302"})
 
-        query_port_var = tk.StringVar(value="2303")
+        query_port_var = self._core_string_vars["Query Port"] = tk.StringVar(value="2303")
         query_port_entry = ttk.Entry(basic, width=12, textvariable=query_port_var)
         _add_field(basic, "Query Port:", query_port_entry, 1, 0)
         self.input_widgets["Query Port"] = (query_port_entry, {"min": 1024, "max": 65535, "default": "2303"})
 
-        max_players_var = tk.StringVar(value="60")
+        max_players_var = self._core_string_vars["Max Players"] = tk.StringVar(value="60")
         max_players_entry = ttk.Entry(basic, width=12, textvariable=max_players_var)
         _add_field(basic, "Max Players:", max_players_entry, 1, 1)
         self.input_widgets["Max Players"] = (max_players_entry, {"min": 1, "max": 1000, "default": "60"})
 
-        game_mode_var = tk.StringVar(value="Survival")
+        game_mode_var = self._core_string_vars["Game Mode"] = tk.StringVar(value="Survival")
         game_mode_combo = ttk.Combobox(basic, values=["Survival", "Custom", "Modded"], width=15, textvariable=game_mode_var)
         _add_field(basic, "Game Mode:", game_mode_combo, 2, 0)
         self.input_widgets["Game Mode"] = (game_mode_combo, {"valid_values": ["Survival", "Custom", "Modded"], "default": "Survival"})
@@ -1623,27 +1685,27 @@ Trader2 {
         security.columnconfigure(1, weight=1)
         security.columnconfigure(3, weight=1)
 
-        server_password_var = tk.StringVar(value="")
+        server_password_var = self._core_string_vars["Server Password"] = tk.StringVar(value="")
         server_password_entry = ttk.Entry(security, textvariable=server_password_var, show="*")
         _add_field(security, "Server Password:", server_password_entry, 0, 0)
         self.input_widgets["Server Password"] = (server_password_entry, {"max_length": 32})
 
-        password_admin_var = tk.StringVar(value="")
+        password_admin_var = self._core_string_vars["Admin Password"] = tk.StringVar(value="")
         password_admin_entry = ttk.Entry(security, textvariable=password_admin_var, show="*")
         _add_field(security, "Admin Password:", password_admin_entry, 0, 1)
         self.input_widgets["Admin Password"] = (password_admin_entry, {})
 
-        enable_whitelist_var = tk.StringVar(value="0 (No)")
+        enable_whitelist_var = self._core_string_vars["Enable Whitelist"] = tk.StringVar(value="0 (No)")
         enable_whitelist_combo = ttk.Combobox(security, values=["0 (No)", "1 (Yes)"], width=15, textvariable=enable_whitelist_var)
         _add_field(security, "Whitelist:", enable_whitelist_combo, 1, 0)
         self.input_widgets["Enable Whitelist"] = (enable_whitelist_combo, {"valid_values": ["0", "1"], "default": "0"})
 
-        verify_var = tk.StringVar(value="2 (Verify)")
+        verify_var = self._core_string_vars["Verify Signatures"] = tk.StringVar(value="2 (Verify)")
         verify_combo = ttk.Combobox(security, values=["0 (Off)", "1 (Debug)", "2 (Verify)"], width=15, textvariable=verify_var)
         _add_field(security, "Verify Signatures:", verify_combo, 1, 1)
         self.input_widgets["Verify Signatures"] = (verify_combo, {"valid_values": ["0", "1", "2"], "default": "2"})
 
-        force_build_var = tk.StringVar(value="1 (Yes)")
+        force_build_var = self._core_string_vars["Force Same Build"] = tk.StringVar(value="1 (Yes)")
         force_build_combo = ttk.Combobox(security, values=["0 (No)", "1 (Yes)"], width=15, textvariable=force_build_var)
         _add_field(security, "Force Same Build:", force_build_combo, 2, 0)
         self.input_widgets["Force Same Build"] = (force_build_combo, {"valid_values": ["0", "1"], "default": "1"})
@@ -1654,32 +1716,32 @@ Trader2 {
         view.columnconfigure(1, weight=1)
         view.columnconfigure(3, weight=1)
 
-        disable_von_var = tk.StringVar(value="0 (No)")
+        disable_von_var = self._core_string_vars["Disable VoN"] = tk.StringVar(value="0 (No)")
         disable_von_combo = ttk.Combobox(view, values=["0 (No)", "1 (Yes)"], width=15, textvariable=disable_von_var)
         _add_field(view, "Disable VoN:", disable_von_combo, 0, 0)
         self.input_widgets["Disable VoN"] = (disable_von_combo, {"valid_values": ["0", "1"], "default": "0"})
 
-        von_quality_var = tk.StringVar(value="20")
+        von_quality_var = self._core_string_vars["VoN Codec Quality"] = tk.StringVar(value="20")
         von_quality_entry = ttk.Entry(view, width=12, textvariable=von_quality_var)
         _add_field(view, "VoN Quality:", von_quality_entry, 0, 1)
         self.input_widgets["VoN Codec Quality"] = (von_quality_entry, {"min": 0, "max": 30, "default": "20"})
 
-        disable_3rd_var = tk.StringVar(value="0 (No)")
+        disable_3rd_var = self._core_string_vars["Disable 3rd Person"] = tk.StringVar(value="0 (No)")
         disable_3rd_combo = ttk.Combobox(view, values=["0 (No)", "1 (Yes)"], width=15, textvariable=disable_3rd_var)
         _add_field(view, "Disable 3rd Person:", disable_3rd_combo, 1, 0)
         self.input_widgets["Disable 3rd Person"] = (disable_3rd_combo, {"valid_values": ["0", "1"], "default": "0"})
 
-        disable_crosshair_var = tk.StringVar(value="0 (No)")
+        disable_crosshair_var = self._core_string_vars["Disable Crosshair"] = tk.StringVar(value="0 (No)")
         disable_crosshair_combo = ttk.Combobox(view, values=["0 (No)", "1 (Yes)"], width=15, textvariable=disable_crosshair_var)
         _add_field(view, "Disable Crosshair:", disable_crosshair_combo, 1, 1)
         self.input_widgets["Disable Crosshair"] = (disable_crosshair_combo, {"valid_values": ["0", "1"], "default": "0"})
 
-        disable_personal_light_var = tk.StringVar(value="1 (Yes)")
+        disable_personal_light_var = self._core_string_vars["Disable Personal Light"] = tk.StringVar(value="1 (Yes)")
         disable_personal_light_combo = ttk.Combobox(view, values=["0 (No)", "1 (Yes)"], width=15, textvariable=disable_personal_light_var)
         _add_field(view, "Disable Personal Light:", disable_personal_light_combo, 2, 0)
         self.input_widgets["Disable Personal Light"] = (disable_personal_light_combo, {"valid_values": ["0", "1"], "default": "1"})
 
-        lighting_config_var = tk.StringVar(value="0 (Bright)")
+        lighting_config_var = self._core_string_vars["Lighting Config"] = tk.StringVar(value="0 (Bright)")
         lighting_config_combo = ttk.Combobox(view, values=["0 (Bright)", "1 (Dark)"], width=15, textvariable=lighting_config_var)
         _add_field(view, "Lighting:", lighting_config_combo, 2, 1)
         self.input_widgets["Lighting Config"] = (lighting_config_combo, {"valid_values": ["0", "1"], "default": "0"})
@@ -1690,22 +1752,22 @@ Trader2 {
         time_frame.columnconfigure(1, weight=1)
         time_frame.columnconfigure(3, weight=1)
 
-        server_time_var = tk.StringVar(value="SystemTime")
+        server_time_var = self._core_string_vars["Server Time"] = tk.StringVar(value="SystemTime")
         server_time_entry = ttk.Entry(time_frame, textvariable=server_time_var)
         _add_field(time_frame, "Server Time:", server_time_entry, 0, 0, "SystemTime or YYYY/MM/DD/HH/MM")
         self.input_widgets["Server Time"] = (server_time_entry, {"default": "SystemTime"})
 
-        time_accel_var = tk.StringVar(value="1.0")
+        time_accel_var = self._core_string_vars["Time Acceleration"] = tk.StringVar(value="1.0")
         time_accel_entry = ttk.Entry(time_frame, width=12, textvariable=time_accel_var)
         _add_field(time_frame, "Time Acceleration:", time_accel_entry, 0, 1)
         self.input_widgets["Time Acceleration"] = (time_accel_entry, {"min": 0, "max": 24, "default": "1.0"})
 
-        night_accel_var = tk.StringVar(value="1.0")
+        night_accel_var = self._core_string_vars["Night Time Acceleration"] = tk.StringVar(value="1.0")
         night_accel_entry = ttk.Entry(time_frame, width=12, textvariable=night_accel_var)
         _add_field(time_frame, "Night Acceleration:", night_accel_entry, 1, 0)
         self.input_widgets["Night Time Acceleration"] = (night_accel_entry, {"min": 0.1, "max": 64, "default": "1.0"})
 
-        persistent_time_var = tk.StringVar(value="0 (No)")
+        persistent_time_var = self._core_string_vars["Persistent Time"] = tk.StringVar(value="0 (No)")
         persistent_time_combo = ttk.Combobox(time_frame, values=["0 (No)", "1 (Yes)"], width=15, textvariable=persistent_time_var)
         _add_field(time_frame, "Persistent Time:", persistent_time_combo, 1, 1)
         self.input_widgets["Persistent Time"] = (persistent_time_combo, {"valid_values": ["0", "1"], "default": "0"})
@@ -1716,32 +1778,32 @@ Trader2 {
         net_inst.columnconfigure(1, weight=1)
         net_inst.columnconfigure(3, weight=1)
 
-        guaranteed_updates_var = tk.StringVar(value="1")
+        guaranteed_updates_var = self._core_string_vars["Guaranteed Updates"] = tk.StringVar(value="1")
         guaranteed_updates_entry = ttk.Entry(net_inst, width=12, textvariable=guaranteed_updates_var)
         _add_field(net_inst, "Guaranteed Updates:", guaranteed_updates_entry, 0, 0)
         self.input_widgets["Guaranteed Updates"] = (guaranteed_updates_entry, {"min": 1, "max": 1, "default": "1"})
 
-        login_concurrent_var = tk.StringVar(value="5")
+        login_concurrent_var = self._core_string_vars["Login Queue Concurrent"] = tk.StringVar(value="5")
         login_concurrent_entry = ttk.Entry(net_inst, width=12, textvariable=login_concurrent_var)
         _add_field(net_inst, "Login Queue Concurrent:", login_concurrent_entry, 0, 1)
         self.input_widgets["Login Queue Concurrent"] = (login_concurrent_entry, {"min": 1, "max": 1000, "default": "5"})
 
-        login_max_var = tk.StringVar(value="500")
+        login_max_var = self._core_string_vars["Login Queue Max"] = tk.StringVar(value="500")
         login_max_entry = ttk.Entry(net_inst, width=12, textvariable=login_max_var)
         _add_field(net_inst, "Login Queue Max:", login_max_entry, 1, 0)
         self.input_widgets["Login Queue Max"] = (login_max_entry, {"min": 1, "max": 10000, "default": "500"})
 
-        instance_id_var = tk.StringVar(value="1")
+        instance_id_var = self._core_string_vars["Instance ID"] = tk.StringVar(value="1")
         instance_id_entry = ttk.Entry(net_inst, width=12, textvariable=instance_id_var)
         _add_field(net_inst, "Instance ID:", instance_id_entry, 1, 1)
         self.input_widgets["Instance ID"] = (instance_id_entry, {"min": 1, "max": 9, "default": "1"})
 
-        storage_auto_fix_var = tk.StringVar(value="1 (Yes)")
+        storage_auto_fix_var = self._core_string_vars["Storage Auto Fix"] = tk.StringVar(value="1 (Yes)")
         storage_auto_fix_combo = ttk.Combobox(net_inst, values=["0 (No)", "1 (Yes)"], width=15, textvariable=storage_auto_fix_var)
         _add_field(net_inst, "Storage Auto Fix:", storage_auto_fix_combo, 2, 0)
         self.input_widgets["Storage Auto Fix"] = (storage_auto_fix_combo, {"valid_values": ["0", "1"], "default": "1"})
 
-        shard_id_var = tk.StringVar(value="")
+        shard_id_var = self._core_string_vars["Shard ID"] = tk.StringVar(value="")
         shard_id_entry = ttk.Entry(net_inst, width=12, textvariable=shard_id_var)
         _add_field(net_inst, "Shard ID:", shard_id_entry, 2, 1)
         self.input_widgets["Shard ID"] = (shard_id_entry, {})
@@ -1752,37 +1814,37 @@ Trader2 {
         advanced.columnconfigure(1, weight=1)
         advanced.columnconfigure(3, weight=1)
 
-        log_memory_var = tk.StringVar(value="1 (Yes)")
+        log_memory_var = self._core_string_vars["Log Memory"] = tk.StringVar(value="1 (Yes)")
         log_memory_combo = ttk.Combobox(advanced, values=["0 (No)", "1 (Yes)"], width=15, textvariable=log_memory_var)
         _add_field(advanced, "Log Memory:", log_memory_combo, 0, 0)
         self.input_widgets["Log Memory"] = (log_memory_combo, {"valid_values": ["0", "1"], "default": "1"})
 
-        admin_logs_var = tk.StringVar(value="")
+        admin_logs_var = self._core_string_vars["Admin Logs"] = tk.StringVar(value="")
         admin_logs_entry = ttk.Entry(advanced, textvariable=admin_logs_var)
         _add_field(advanced, "Admin Logs:", admin_logs_entry, 0, 1)
         self.input_widgets["Admin Logs"] = (admin_logs_entry, {})
 
-        net_logs_var = tk.StringVar(value="")
+        net_logs_var = self._core_string_vars["Network Logs"] = tk.StringVar(value="")
         net_logs_entry = ttk.Entry(advanced, textvariable=net_logs_var)
         _add_field(advanced, "Network Logs:", net_logs_entry, 1, 0)
         self.input_widgets["Network Logs"] = (net_logs_entry, {})
 
-        update_settings_var = tk.StringVar(value="")
+        update_settings_var = self._core_string_vars["Update Settings"] = tk.StringVar(value="")
         update_settings_entry = ttk.Entry(advanced, textvariable=update_settings_var)
         _add_field(advanced, "Update Settings:", update_settings_entry, 1, 1)
         self.input_widgets["Update Settings"] = (update_settings_entry, {})
 
-        mem_limit_var = tk.StringVar(value="")
+        mem_limit_var = self._core_string_vars["Memory Limit"] = tk.StringVar(value="")
         mem_limit_entry = ttk.Entry(advanced, width=12, textvariable=mem_limit_var)
         _add_field(advanced, "Memory Limit (MB):", mem_limit_entry, 2, 0)
         self.input_widgets["Memory Limit"] = (mem_limit_entry, {})
 
-        thread_count_var = tk.StringVar(value="")
+        thread_count_var = self._core_string_vars["Thread Count"] = tk.StringVar(value="")
         thread_count_entry = ttk.Entry(advanced, width=12, textvariable=thread_count_var)
         _add_field(advanced, "Thread Count:", thread_count_entry, 2, 1)
         self.input_widgets["Thread Count"] = (thread_count_entry, {})
 
-        description_var = tk.StringVar(value="")
+        description_var = self._core_string_vars["Description"] = tk.StringVar(value="")
         description_entry = ttk.Entry(advanced, textvariable=description_var)
         _add_field(advanced, "Description:", description_entry, 3, 0, "shown in server browser")
         self.input_widgets["Description"] = (description_entry, {})
@@ -1802,6 +1864,569 @@ Trader2 {
             widget.bind("<Button-4>", _on_mousewheel)
             widget.bind("<Button-5>", _on_mousewheel)
             widget.bind("<MouseWheel>", _on_mousewheel)
+
+        # Bind Core tab fields so edits are persisted per-instance when an
+        # instance is selected in the context selector.
+        self._core_field_names = [
+            "Server Name",
+            "Server Port",
+            "Query Port",
+            "Max Players",
+            "Game Mode",
+            "Server Password",
+            "Admin Password",
+            "Enable Whitelist",
+            "Verify Signatures",
+            "Force Same Build",
+            "Disable VoN",
+            "VoN Codec Quality",
+            "Disable 3rd Person",
+            "Disable Crosshair",
+            "Disable Personal Light",
+            "Lighting Config",
+            "Server Time",
+            "Time Acceleration",
+            "Night Time Acceleration",
+            "Persistent Time",
+            "Guaranteed Updates",
+            "Login Queue Concurrent",
+            "Login Queue Max",
+            "Instance ID",
+            "Storage Auto Fix",
+            "Shard ID",
+            "Log Memory",
+            "Admin Logs",
+            "Network Logs",
+            "Update Settings",
+            "Memory Limit",
+            "Thread Count",
+            "Description",
+        ]
+        self._core_field_to_attr = {
+            "Server Name": "hostname",
+            "Server Port": "port",
+            "Query Port": "query_port",
+            "Max Players": "max_players",
+            "Game Mode": "game_mode",
+            "Server Password": "password",
+            "Admin Password": "password_admin",
+            "Enable Whitelist": "enable_whitelist",
+            "Verify Signatures": "verify_signatures",
+            "Force Same Build": "force_same_build",
+            "Disable VoN": "disable_von",
+            "VoN Codec Quality": "von_codec_quality",
+            "Disable 3rd Person": "disable_3rd_person",
+            "Disable Crosshair": "disable_crosshair",
+            "Disable Personal Light": "disable_personal_light",
+            "Lighting Config": "lighting_config",
+            "Server Time": "server_time",
+            "Time Acceleration": "server_time_acceleration",
+            "Night Time Acceleration": "server_night_time_acceleration",
+            "Persistent Time": "server_time_persistent",
+            "Guaranteed Updates": "guaranteed_updates",
+            "Login Queue Concurrent": "login_queue_concurrent_players",
+            "Login Queue Max": "login_queue_max_players",
+            "Instance ID": "instance_id",
+            "Storage Auto Fix": "storage_auto_fix",
+            "Shard ID": "shard_id",
+            "Log Memory": "log_memory",
+            "Admin Logs": "admin_logs",
+            "Network Logs": "network_logs",
+            "Update Settings": "update_settings",
+            "Memory Limit": "memory_limit",
+            "Thread Count": "thread_count",
+            "Description": "description",
+        }
+        self._core_field_traces: List[Tuple[tk.StringVar, str]] = []
+        self._bind_core_fields_to_per_instance_storage()
+        self._refresh_core_instance_selector()
+
+    def _core_get_field_var(self, field_name: str) -> Optional[tk.StringVar]:
+        """Return the Tk StringVar bound to a Core tab input widget."""
+        # Core fields keep a persistent reference to their StringVar so ttk
+        # widgets do not lose their value when the local variable goes out of
+        # scope. Return the stored reference when available.
+        stored = getattr(self, "_core_string_vars", {}).get(field_name)
+        if stored is not None:
+            return stored
+        widget, _ = self.input_widgets.get(field_name, (None, None))
+        if widget is None:
+            return None
+        try:
+            var_name = widget.cget("textvariable")
+            if not var_name:
+                return None
+            return tk.StringVar(master=widget, name=var_name)
+        except tk.TclError:
+            return None
+
+    def _core_get_global_default(self, field_name: str) -> str:
+        """Return the current global baseline for a Core field."""
+        if field_name in self._core_global_field_values:
+            return self._core_global_field_values[field_name]
+        _, options = self.input_widgets.get(field_name, (None, {}))
+        if options is None:
+            options = {}
+        default = options.get("default", "")
+        return str(default) if default is not None else ""
+
+    def _core_get_field_value(self, field_name: str) -> str:
+        """Return the current string value of a Core tab field."""
+        var = self._core_get_field_var(field_name)
+        if var is None:
+            return ""
+        try:
+            return str(var.get())
+        except tk.TclError:
+            return ""
+
+    def _core_set_field_value(self, field_name: str, value: str) -> None:
+        """Set a Core tab field without triggering its per-instance trace."""
+        var = self._core_get_field_var(field_name)
+        if var is None:
+            return
+        try:
+            var.set(str(value))
+        except tk.TclError:
+            pass
+
+    def _core_capture_global_field_values(self) -> None:
+        """Snapshot the current Core fields as the global-default baseline."""
+        self._core_global_field_values = {
+            field_name: self._core_get_field_value(field_name)
+            for field_name in self._core_field_names
+        }
+
+    def _core_coerce_for_attr(self, attr: str, value: str) -> Any:
+        """Coerce a UI string to the type expected by InstanceServerConfig."""
+        hints = get_type_hints(InstanceServerConfig)
+        hint = hints.get(attr)
+        if hint is None:
+            return value
+        origin = get_origin(hint)
+        args = get_args(hint)
+        inner: Any = str
+        if origin is Union:
+            non_none = [a for a in args if a is not type(None)]
+            inner = non_none[0] if len(non_none) == 1 else str
+        elif origin is not None:
+            inner = hint
+        else:
+            inner = hint
+        if inner is int:
+            try:
+                return int(value)
+            except ValueError:
+                return value
+        if inner is float:
+            try:
+                return float(value)
+            except ValueError:
+                return value
+        return value
+
+    def _core_find_instance_by_selector(self, selected: str) -> Optional[Dict[str, Any]]:
+        """Return the instance dict that matches the Core selector value."""
+        if not selected.startswith("Instance "):
+            return None
+        try:
+            instance_id = int(selected.split(" ", 1)[1])
+        except (ValueError, IndexError):
+            return None
+        for instance in self._instance_vars:
+            try:
+                if int(instance.get("id", {}).get() or 0) == instance_id:
+                    return instance
+            except (ValueError, TypeError):
+                continue
+        return None
+
+    def _bind_core_fields_to_per_instance_storage(self) -> None:
+        """Attach value traces so Core edits persist to the selected instance."""
+        self._core_remove_traces()
+        for field_name in self._core_field_names:
+            var = self._core_get_field_var(field_name)
+            if var is None:
+                continue
+            trace_id = var.trace_add("write", self._on_core_field_changed)
+            self._core_field_traces.append((var, trace_id))
+        # Capture the initial global baseline once, after the Core fields are
+        # first built with their default values.
+        if not self._core_global_field_values:
+            self._core_capture_global_field_values()
+
+    def _core_remove_traces(self) -> None:
+        """Temporarily detach Core field traces to allow programmatic updates."""
+        for var, trace_id in self._core_field_traces:
+            try:
+                var.trace_remove("write", trace_id)
+            except tk.TclError:
+                pass
+        self._core_field_traces.clear()
+
+    def _on_core_field_changed(self, field_name: Optional[str] = None, *_args: Any) -> None:
+        """Debounced handler for Core field edits.
+
+        Args:
+            field_name: Optional name of the field that changed.  Tk variable
+                traces do not pass the variable name, so this is currently
+                unused; the handler always saves the full selected instance
+                state.
+        """
+        if self._core_loading:
+            return
+        selected = self._core_instance_selector_var.get()
+        if selected == "Global Defaults":
+            # Keep the global-default baseline in sync with live edits so that
+            # instances inherit the current global values, not hardcoded defaults.
+            self._core_capture_global_field_values()
+            return
+        if self._core_save_after_id is not None:
+            try:
+                self.root.after_cancel(self._core_save_after_id)
+            except tk.TclError:
+                pass
+        self._core_save_after_id = self.root.after(
+            300, self._core_save_selected_instance_override
+        )
+
+    def _core_save_selected_instance_override(
+        self, selected: Optional[str] = None
+    ) -> None:
+        """Persist the selected instance's Core overrides to disk.
+
+        Args:
+            selected: Instance selector value to save for.  Defaults to the
+                current selector value.
+        """
+        self._core_save_after_id = None
+        if selected is None:
+            selected = self._core_instance_selector_var.get()
+        if selected == "Global Defaults":
+            return
+        instance = self._core_find_instance_by_selector(selected)
+        if instance is None:
+            return
+        instance_root = self._resolve_instance_root(instance)
+        if instance_root is None:
+            return
+
+        overrides: Dict[str, Any] = {}
+        for field_name, attr in self._core_field_to_attr.items():
+            global_default = self._core_get_global_default(field_name)
+            current_value = self._core_get_field_value(field_name)
+            if current_value == global_default:
+                continue
+            overrides[attr] = self._core_coerce_for_attr(attr, current_value)
+
+        mgr = PerInstanceConfigManager(instance_root)
+        if not overrides:
+            if mgr.server_config_path.exists():
+                try:
+                    mgr.server_config_path.unlink()
+                except OSError:
+                    pass
+            self._core_instance_inherit_label.config(
+                text=f"{selected} inherits all values from global defaults."
+            )
+            return
+
+        mgr.save_server_config(InstanceServerConfig(**overrides))
+        self._core_instance_inherit_label.config(
+            text=f"Saved overrides for {selected}."
+        )
+
+    def _core_switch_core_instance_context(self, _event: Optional[tk.Event] = None) -> None:
+        """Flush pending edits for the old context, then load the new one."""
+        previous = getattr(self, "_core_last_selected", "Global Defaults")
+        if self._core_save_after_id is not None:
+            try:
+                self.root.after_cancel(self._core_save_after_id)
+            except tk.TclError:
+                pass
+            self._core_save_selected_instance_override(selected=previous)
+        self._load_core_settings_for_selected_instance()
+
+    def _load_core_settings_for_selected_instance(self) -> None:
+        """Populate Core fields from the selected instance or global defaults."""
+        self._core_remove_traces()
+        self._core_loading = True
+        try:
+            selected = self._core_instance_selector_var.get()
+            if selected == "Global Defaults":
+                for field_name in self._core_field_names:
+                    self._core_set_field_value(
+                        field_name, self._core_get_global_default(field_name)
+                    )
+                self._core_instance_inherit_label.config(
+                    text="Editing global defaults. Select an instance to set overrides."
+                )
+                # Ensure the snapshot reflects the values we just restored.
+                self._core_capture_global_field_values()
+                return
+
+            instance = self._core_find_instance_by_selector(selected)
+            overrides = InstanceServerConfig()
+            if instance is not None:
+                instance_root = self._resolve_instance_root(instance)
+                if instance_root is not None:
+                    overrides = PerInstanceConfigManager(
+                        instance_root
+                    ).load_server_config()
+
+            overridden_fields: List[str] = []
+            for field_name, attr in self._core_field_to_attr.items():
+                override_value = getattr(overrides, attr)
+                if override_value is not None:
+                    self._core_set_field_value(field_name, str(override_value))
+                    overridden_fields.append(field_name)
+                else:
+                    self._core_set_field_value(
+                        field_name, self._core_get_global_default(field_name)
+                    )
+
+            if overridden_fields:
+                self._core_instance_inherit_label.config(
+                    text=(
+                        f"Editing overrides for {selected}. "
+                        f"Overridden: {', '.join(overridden_fields)}."
+                    )
+                )
+            else:
+                self._core_instance_inherit_label.config(
+                    text=f"{selected} has no overrides; editing inherited global defaults."
+                )
+        finally:
+            self._core_last_selected = self._core_instance_selector_var.get()
+            self._core_loading = False
+            self._bind_core_fields_to_per_instance_storage()
+
+    def _clear_selected_instance_core_overrides(self) -> None:
+        """Remove the selected instance's server_config.json override file."""
+        selected = self._core_instance_selector_var.get()
+        if selected == "Global Defaults":
+            messagebox.showinfo(
+                "Global Defaults",
+                "Clear overrides is only available when an instance is selected.",
+            )
+            return
+
+        instance = self._core_find_instance_by_selector(selected)
+        if instance is None:
+            return
+        instance_root = self._resolve_instance_root(instance)
+        if instance_root is None:
+            return
+
+        if not messagebox.askyesno(
+            "Clear Overrides",
+            f"Delete all Core overrides for {selected}?",
+        ):
+            return
+
+        mgr = PerInstanceConfigManager(instance_root)
+        if mgr.server_config_path.exists():
+            try:
+                mgr.server_config_path.unlink()
+            except OSError as exc:
+                messagebox.showerror("Error", f"Could not clear overrides: {exc}")
+                return
+        self._load_core_settings_for_selected_instance()
+        messagebox.showinfo("Cleared", f"Core overrides cleared for {selected}.")
+
+    def _core_default_profile_path(self) -> Path:
+        """Return the default Core profile path under the projects root."""
+        projects_root = Path(self._get_projects_root())
+        return projects_root / "dcm_config" / "core_profile.json"
+
+    def _core_collect_profile(self) -> Dict[str, Any]:
+        """Collect the current Core tab state into a serializable profile."""
+        global_values = {
+            field_name: self._core_get_field_value(field_name)
+            for field_name in self._core_field_names
+        }
+        instances: Dict[str, Dict[str, Any]] = {}
+        for instance in self._instance_vars:
+            try:
+                instance_id = int(instance.get("id", {}).get() or 0)
+            except (ValueError, TypeError):
+                continue
+            if instance_id < 1:
+                continue
+            instance_root = self._resolve_instance_root(instance)
+            if instance_root is None:
+                continue
+            overrides = PerInstanceConfigManager(instance_root).load_server_config()
+            instances[str(instance_id)] = overrides.to_dict()
+        return {
+            "version": 1,
+            "global": global_values,
+            "instances": instances,
+        }
+
+    def _core_apply_profile(self, profile: Dict[str, Any]) -> Tuple[bool, str]:
+        """Apply a loaded profile to the Core tab and per-instance storage.
+
+        Returns (success, message).
+        """
+        if not isinstance(profile, dict):
+            return False, "Profile is not a valid JSON object."
+        if profile.get("version") != 1:
+            return False, f"Unsupported profile version: {profile.get('version')}."
+
+        global_values = profile.get("global", {})
+        instance_values = profile.get("instances", {})
+
+        # Ensure enough instances exist for the profile.
+        max_instance_id = 1
+        for key in instance_values.keys():
+            try:
+                max_instance_id = max(max_instance_id, int(key))
+            except (ValueError, TypeError):
+                continue
+
+        # Update instance count if the profile contains more instances than
+        # are currently configured.
+        if max_instance_id > self._instance_count_var.get():
+            self._instance_count_var.set(max_instance_id)
+            self._build_instance_config_rows()
+
+        # Apply global defaults while suppressing traces.
+        self._core_remove_traces()
+        self._core_loading = True
+        try:
+            self._core_instance_selector_var.set("Global Defaults")
+            for field_name in self._core_field_names:
+                value = global_values.get(field_name)
+                if value is not None:
+                    self._core_set_field_value(field_name, str(value))
+            self._core_capture_global_field_values()
+        finally:
+            self._core_loading = False
+            self._bind_core_fields_to_per_instance_storage()
+
+        # Write each instance's overrides to its dcm_config/server_config.json.
+        saved_instances: List[str] = []
+        failed_instances: List[str] = []
+        for instance_id_str, overrides_dict in instance_values.items():
+            try:
+                instance_id = int(instance_id_str)
+            except (ValueError, TypeError):
+                continue
+            instance = self._core_find_instance_by_selector(f"Instance {instance_id}")
+            if instance is None:
+                failed_instances.append(f"Instance {instance_id_str}")
+                continue
+            instance_root = self._resolve_instance_root(instance)
+            if instance_root is None:
+                failed_instances.append(f"Instance {instance_id_str}")
+                continue
+            try:
+                mgr = PerInstanceConfigManager(instance_root)
+                if overrides_dict:
+                    mgr.save_server_config(InstanceServerConfig.from_dict(overrides_dict))
+                elif mgr.server_config_path.exists():
+                    mgr.server_config_path.unlink()
+                saved_instances.append(f"Instance {instance_id}")
+            except Exception as exc:
+                failed_instances.append(f"Instance {instance_id_str} ({exc})")
+
+        # Refresh the currently selected context.
+        self._load_core_settings_for_selected_instance()
+
+        msg_parts = []
+        if saved_instances:
+            msg_parts.append(f"Loaded overrides for {', '.join(saved_instances)}.")
+        if failed_instances:
+            msg_parts.append(f"Could not load: {', '.join(failed_instances)}.")
+        return True, " ".join(msg_parts) if msg_parts else "Profile loaded."
+
+    def _core_save_profile_dialog(self) -> None:
+        """Save the Core profile to the default location."""
+        path = self._core_default_profile_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            profile = self._core_collect_profile()
+            path.write_text(
+                json.dumps(profile, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            messagebox.showinfo("Saved", f"Core profile saved to:\n{path}")
+        except OSError as exc:
+            messagebox.showerror("Error", f"Could not save profile:\n{exc}")
+
+    def _core_load_profile_dialog(self) -> None:
+        """Load the Core profile from the default location."""
+        path = self._core_default_profile_path()
+        if not path.exists():
+            messagebox.showinfo("No Profile", f"No saved profile found at:\n{path}")
+            return
+        try:
+            profile = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            messagebox.showerror("Error", f"Could not read profile:\n{exc}")
+            return
+        ok, msg = self._core_apply_profile(profile)
+        if ok:
+            messagebox.showinfo("Loaded", msg)
+        else:
+            messagebox.showerror("Error", msg)
+
+    def _core_export_profile_dialog(self) -> None:
+        """Export the Core profile to a user-selected file."""
+        path = filedialog.asksaveasfilename(
+            title="Export Core Profile",
+            defaultextension=".json",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+            initialfile="dayz_core_profile.json",
+        )
+        if not path:
+            return
+        try:
+            profile = self._core_collect_profile()
+            Path(path).write_text(
+                json.dumps(profile, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            messagebox.showinfo("Exported", f"Core profile exported to:\n{path}")
+        except OSError as exc:
+            messagebox.showerror("Error", f"Could not export profile:\n{exc}")
+
+    def _core_import_profile_dialog(self) -> None:
+        """Import the Core profile from a user-selected file."""
+        path = filedialog.askopenfilename(
+            title="Import Core Profile",
+            defaultextension=".json",
+            filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            profile = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            messagebox.showerror("Error", f"Could not read profile:\n{exc}")
+            return
+        ok, msg = self._core_apply_profile(profile)
+        if ok:
+            messagebox.showinfo("Imported", msg)
+        else:
+            messagebox.showerror("Error", msg)
+
+    def _refresh_core_instance_selector(self) -> None:
+        """Rebuild the Core tab instance selector to match configured instances."""
+        if self._core_instance_selector_combo is None:
+            return
+        try:
+            count = max(1, min(9, int(self._instance_count_var.get() or 1)))
+        except (ValueError, tk.TclError):
+            count = 1
+        values = ["Global Defaults"] + [f"Instance {i}" for i in range(1, count + 1)]
+        self._core_instance_selector_combo.config(values=values)
+
+        current = self._core_instance_selector_var.get()
+        if current not in values:
+            self._core_instance_selector_var.set("Global Defaults")
+            self._load_core_settings_for_selected_instance()
 
     def _create_server_config_mods_content(self, parent: ttk.Frame):
         """Build the Mods tab: map selection, mod tree, paths, workshop integration."""
@@ -2111,8 +2736,9 @@ Trader2 {
         hint_label = ttk.Label(
             parent,
             text=(
-                "Tip: Add directories that contain dayzOffline.* mission folders. "
-                "Selected missions become available in each instance's Mission Path dropdown."
+                "Tip: Add directories containing map mission folders (dayzOffline.*, empty.*, or any folder "
+                "with config.cpp / db/ + env/). Recursively scanned up to 4 levels deep. "
+                "Selected missions appear in each instance's Mission Path dropdown."
             ),
             foreground="gray",
             font=("Arial", 8),
@@ -3159,12 +3785,36 @@ Trader2 {
         with self._busy_context("Refreshing mission list..."):
             self._refresh_mission_list_impl()
 
+    @staticmethod
+    def _mission_display_name(folder: Path) -> str:
+        """Derive a clean, human-readable name from a mission folder path.
+
+        Examples:
+          dayzOffline.banov  -> "Banov"
+          dayzoffline.chiemsee -> "Chiemsee"
+          empty.alteria      -> "Alteria (blank)"
+          empty.deerisle     -> "Deerisle (blank)"
+          dayz.tavi          -> "Tavi"
+        """
+        name = folder.name
+        lower = name.lower()
+        if lower.startswith("dayzoffline."):
+            world = name[len("dayzoffline."):]
+        elif lower.startswith("dayz."):
+            world = name[len("dayz."):]
+        elif lower.startswith("empty."):
+            world = name[len("empty."):]
+            return f"{world.capitalize()} (blank)"
+        else:
+            world = name
+        return world.capitalize()
+
     def _refresh_mission_list_impl(self) -> None:
         """Internal implementation: refresh the mission list."""
         if self._mission_tree is None:
             return
 
-        # Preserve current selection.
+        # Preserve current selection (by display name).
         previous_selection = self._selected_missions.copy()
 
         for item in self._mission_tree.get_children():
@@ -3172,8 +3822,25 @@ Trader2 {
         self._mission_tree_items.clear()
         self._mission_dir_by_name.clear()
 
-        discovered: Dict[str, Tuple[str, str]] = {}  # name -> (source, path)
+        # Discovered missions: display_name -> (source, folder_path)
+        discovered: Dict[str, Tuple[str, str]] = {}
 
+        def _add_missions(root: Path, source: str):
+            """Run discovery under root and add results with a source tag."""
+            for _key, mission_path in self._discover_missions_in_directory(root).items():
+                display = self._mission_display_name(mission_path)
+                # If two different folders produce the same display name,
+                # qualify with a short path fragment to disambiguate.
+                if display in discovered and discovered[display][1] != str(mission_path):
+                    parent = mission_path.parent.name
+                    display = f"{display} [{parent}]"
+                    if display in discovered and discovered[display][1] != str(mission_path):
+                        grand = mission_path.parent.parent.name
+                        display = f"{display} [{grand}]"
+                if display not in discovered:
+                    discovered[display] = (source, str(mission_path))
+
+        # 1. User-configured mission directories.
         raw = self._mission_paths_var.get().replace(",", ";")
         for path_str in raw.split(";"):
             path_str = path_str.strip()
@@ -3182,20 +3849,16 @@ Trader2 {
             path = Path(path_str)
             if not path.exists():
                 continue
-            for mission_name, mission_path in self._discover_missions_in_directory(path).items():
-                if mission_name not in discovered:
-                    discovered[mission_name] = ("Local", str(mission_path))
+            _add_missions(path, "Local")
 
-        # Also scan the base game mpmissions directory.
+        # 2. Base game mpmissions.
         dayz_path = self.dayz_path_var.get().strip() if hasattr(self, "dayz_path_var") else ""
         if dayz_path:
             base_mpmissions = Path(dayz_path) / "mpmissions"
             if base_mpmissions.exists():
-                for mission_name, mission_path in self._discover_missions_in_directory(base_mpmissions).items():
-                    if mission_name not in discovered:
-                        discovered[mission_name] = ("Stock", str(mission_path))
+                _add_missions(base_mpmissions, "Stock")
 
-        # Scan workshop content for any shipped mission folders.
+        # 3. Workshop content.
         workshop_dir = self._get_workshop_directory()
         if workshop_dir:
             content_path = Path(workshop_dir)
@@ -3207,55 +3870,139 @@ Trader2 {
                         _ = int(folder.name)
                     except ValueError:
                         continue
-                    display = self._read_workshop_display_name(folder) or folder.name
-                    for mission_name, mission_path in self._discover_missions_in_directory(folder).items():
-                        if mission_name not in discovered:
-                            discovered[mission_name] = (f"Workshop {display}", str(mission_path))
+                    display_ws = self._read_workshop_display_name(folder) or folder.name
+                    _add_missions(folder, f"Workshop: {display_ws}")
 
-        for mission_name, (source, folder_path) in sorted(discovered.items(), key=lambda x: x[0].lower()):
-            self._mission_dir_by_name[mission_name] = folder_path
-            checked = " ☑ " if mission_name in previous_selection else " ☐ "
+        # Populate the tree, sorted by display name.
+        for display_name, (source, folder_path) in sorted(discovered.items(), key=lambda x: x[0].lower()):
+            self._mission_dir_by_name[display_name] = folder_path
+            checked = " ☑ " if display_name in previous_selection else " ☐ "
             item_id = self._mission_tree.insert(
                 "", tk.END,
-                values=(checked, mission_name, source, folder_path)
+                values=(checked, display_name, source, folder_path)
             )
-            self._mission_tree_items[mission_name] = item_id
+            self._mission_tree_items[display_name] = item_id
 
         self._selected_missions = previous_selection.intersection(set(discovered.keys()))
         self._refresh_instance_mission_combos()
 
-    def _discover_missions_in_directory(self, root: Path) -> Dict[str, Path]:
-        """Find dayzOffline.* or dayz.* mission folders under root.
+    def _discover_missions_in_directory(self, root: Path, max_depth: int = 4) -> Dict[str, Path]:
+        """Recursively find mission folders under root (up to max_depth levels).
 
-        Returns a mapping of mission folder name -> full path.
+        A folder qualifies as a mission folder if:
+          - Its name starts with: dayzoffline., dayz., or empty.
+          - It contains a ``config.cpp`` file at the top level.
+          - It contains both ``db/`` and ``env/`` subdirectories.
+
+        Returns a mapping of display name -> full path.
+        The display name is derived from the folder name for readability.
         """
         missions: Dict[str, Path] = {}
         if not root.exists() or not root.is_dir():
             return missions
 
-        for item in root.iterdir():
-            if not item.is_dir():
-                continue
-            lower = item.name.lower()
-            if lower.startswith("dayzoffline.") or lower.startswith("dayz."):
-                missions[item.name] = item
+        def _is_mission_folder(p: Path) -> bool:
+            """Check if a directory looks like a DayZ mission folder."""
+            lower = p.name.lower()
+            if lower.startswith("dayzoffline.") or lower.startswith("dayz.") or lower.startswith("empty."):
+                return True
+            # Structural detection: must have config.cpp or db/ + env/
+            try:
+                if (p / "config.cpp").is_file():
+                    return True
+                if (p / "db").is_dir() and (p / "env").is_dir():
+                    return True
+            except OSError:
+                pass
+            return False
 
+        def _display_name(folder: Path, parent_name: str = "") -> str:
+            """Build a readable display name from the folder structure."""
+            lower = folder.name.lower()
+            if lower.startswith("dayzoffline."):
+                world = folder.name[len("dayzoffline."):]
+            elif lower.startswith("dayz."):
+                world = folder.name[len("dayz."):]
+            elif lower.startswith("empty."):
+                world = folder.name[len("empty."):]
+            else:
+                world = folder.name
+
+            # Capitalize the world name for display
+            display = world.capitalize()
+            # Mark blank/empty missions
+            if lower.startswith("empty."):
+                display = f"{display} (blank)"
+            # Add parent context if nested
+            if parent_name and parent_name.lower() not in ("mpmissions",):
+                display = f"{display} — {parent_name}"
+            return display
+
+        def _walk(directory: Path, depth: int, parent_display: str = ""):
+            if depth > max_depth:
+                return
+            try:
+                entries = sorted(directory.iterdir(), key=lambda x: x.name.lower())
+            except (PermissionError, OSError):
+                return
+            for item in entries:
+                if not item.is_dir():
+                    continue
+                # Skip hidden dirs and VCS
+                if item.name.startswith(".") or item.name.lower() in ("ce", "keys", "misc", "misc files"):
+                    continue
+                if _is_mission_folder(item):
+                    # Use full path as the key to avoid name collisions
+                    key = str(item)
+                    missions[key] = item
+                else:
+                    # Recurse into subdirectories
+                    _walk(item, depth + 1, parent_display)
+
+        _walk(root, 1)
         return missions
 
     def _refresh_instance_mission_combos(self) -> None:
-        """Refresh every per-instance Mission Path combobox with discovered missions."""
-        values = [""] + sorted(self._mission_dir_by_name.values(), key=str.lower)
+        """Refresh every per-instance Mission Path combobox with discovered missions.
+
+        The dropdown shows readable display names (e.g. "Banov", "Deerisle (blank)").
+        The instance dict stores the actual path in the mission_path StringVar
+        so deployment code can read it directly.
+        """
+        display_names = sorted(self._mission_dir_by_name.keys(), key=str.lower)
+        values = [""] + display_names
+
         for instance in getattr(self, "_instance_vars", []):
             mission_combo = instance.get("mission_path_widget")
-            if isinstance(mission_combo, ttk.Combobox):
-                current = mission_combo.get()
-                mission_combo["values"] = values
-                if current in values:
-                    mission_combo.set(current)
-                elif values:
-                    mission_combo.set(values[0])
-                else:
-                    mission_combo.set("")
+            if not isinstance(mission_combo, ttk.Combobox):
+                continue
+
+            # Determine which display name matches the current path.
+            mission_path_var = instance.get("mission_path")
+            current_path = mission_path_var.get() if mission_path_var else ""
+            current_display = ""
+            if current_path:
+                for name, path in self._mission_dir_by_name.items():
+                    if path == current_path:
+                        current_display = name
+                        break
+                if not current_display:
+                    # Path not in discovered list; show folder name.
+                    current_display = Path(current_path).name
+
+            # Update the combo.
+            mission_combo["values"] = values
+            if current_display and current_display in values:
+                mission_combo.set(current_display)
+            elif display_names:
+                # Auto-select the first discovered mission.
+                mission_combo.set(display_names[0])
+                if mission_path_var:
+                    mission_path_var.set(self._mission_dir_by_name[display_names[0]])
+            else:
+                mission_combo.set("")
+                if mission_path_var:
+                    mission_path_var.set("")
 
     def _refresh_workshop_lists(self) -> None:
         """Refresh both map and mod lists from the configured workshop directory."""
@@ -4115,13 +4862,14 @@ Each setting includes validation with min/max values and default ranges displaye
         self.input_widgets[f"Instance {instance_num} Profile"] = (profile_entry, {})
         row += 1
 
-        # Mission path (point-and-click selection from discovered missions)
+        # Mission path: display name in the combo, actual path in the backing var.
         ttk.Label(root_frame, text="Mission Path:").grid(row=row, column=0, sticky=tk.W, padx=5, pady=2)
-        mission_path_var = tk.StringVar(value="")
+        mission_path_display_var = tk.StringVar(value="")  # what the combo shows
+        mission_path_var = tk.StringVar(value="")          # what deployment reads (actual path)
         mission_path_combo = ttk.Combobox(
             root_frame,
             width=40,
-            textvariable=mission_path_var,
+            textvariable=mission_path_display_var,
             values=[""],
             state="readonly" if state == tk.NORMAL else state,
         )
@@ -4131,9 +4879,28 @@ Each setting includes validation with min/max values and default ranges displaye
             path = filedialog.askdirectory(title="Select Mission Folder Source")
             if path:
                 mission_path_var.set(path)
+                # Try to resolve a display name for the combo.
+                for name, p in self._mission_dir_by_name.items():
+                    if p == path:
+                        mission_path_display_var.set(name)
+                        return
+                # Not in the discovered list; show the folder name as fallback.
+                mission_path_display_var.set(Path(path).name)
 
         mission_path_browse_btn = ttk.Button(root_frame, text="Browse", command=browse_mission, state=state)
         mission_path_browse_btn.grid(row=row, column=2, sticky=tk.W, padx=(0, 5), pady=2)
+
+        # When user picks a display name from the dropdown, resolve to path.
+        def _on_mission_combo_selected(_event=None):
+            selected = mission_path_display_var.get()
+            if not selected:
+                mission_path_var.set("")
+                return
+            resolved_path = self._mission_dir_by_name.get(selected, "")
+            if resolved_path:
+                mission_path_var.set(resolved_path)
+
+        mission_path_combo.bind("<<ComboboxSelected>>", _on_mission_combo_selected)
 
         self.input_widgets[f"Instance {instance_num} Mission"] = (mission_path_combo, {})
         row += 1
@@ -4233,11 +5000,12 @@ Recommended Restart Schedule:
         
         row_mem = 0
         
-        # Log memory setting
+        # Log memory setting (House Cleaning mirror; Core tab owns the
+        # authoritative "Log Memory" combo, so use a distinct key here).
         log_memory_var = tk.IntVar(value=1)
         log_memory_check = ttk.Checkbutton(memory_frame, text="Enable Memory Logging (logMemory = 1)", variable=log_memory_var)
         log_memory_check.grid(row=row_mem, column=0, sticky=tk.W, padx=5, pady=2)
-        self.input_widgets["Log Memory"] = (log_memory_check, {})
+        self.input_widgets["Enable Memory Logging"] = (log_memory_check, {})
         row_mem += 1
         
         ttk.Label(memory_frame, text="With logMemory enabled, check logs/servername_memory.log for trends").grid(row=row_mem, column=0, sticky=tk.W, padx=5, pady=(0, 5), columnspan=2)
@@ -5573,34 +6341,18 @@ Requirements:
         values[0] = "☑" if values[0] == "☐" else "☐"
         self._integration_tree.item(item, values=values)
 
-    def _apply_mod_integration_to_instance(
-        self,
-        instance_root: Path,
-        target_name: Optional[str] = None,
-    ) -> "ModIntegrationResult":
+    def _apply_mod_integration_to_instance(self, instance_root: Path) -> None:
         """Automatically apply persisted mod integration to an instance root.
 
         This is called during server startup preparation. It reads the
         integration state saved by the Mod Integration tab and merges the
         selected mod XML fragments into the instance mission files.
-
-        Args:
-            target_name: Optional explicit mission folder name (e.g.
-                ``dayzOffline.enoch``).  When omitted, the manager parses
-                ``serverDZ_*.cfg`` to find the active template.
-
-        Returns:
-            The :class:`ModIntegrationResult` so the caller can log warnings
-            and abort startup if validation failed.
         """
-        from dayzconfigmaster.mods.integration import ModIntegrationResult
-
-        result = ModIntegrationResult(success=True)
         mgr = ModIntegrationManager(instance_root)
         state = mgr.load_state()
         active_mods = set(state.get("active_mods", []))
         if not active_mods:
-            return result
+            return
 
         mod_folders: List[Path] = []
         for item in instance_root.iterdir():
@@ -5611,11 +6363,9 @@ Requirements:
                     mod_folders.append(item)
 
         if not mod_folders:
-            return result
+            return
 
-        return mgr.apply_integration(
-            mod_folders, active_mods=active_mods, target_name=target_name
-        )
+        mgr.apply_integration(mod_folders, active_mods=active_mods)
 
     def _ensure_instance_storage_backup(
         self,
@@ -6323,6 +7073,12 @@ Requirements:
         # Keep the Effects & Triggers instance selector in sync
         self._update_effects_instance_selector()
 
+        # Keep the Core tab per-instance selector in sync with the instance count.
+        self._refresh_core_instance_selector()
+
+        # Populate mission path dropdowns with any already-discovered missions.
+        self._refresh_instance_mission_combos()
+
         # Keep the Mod Integration instance selector in sync (if the tab exists).
         if hasattr(self, "_integration_instance_combo"):
             self._refresh_integration_instance_list()
@@ -6447,9 +7203,11 @@ Requirements:
             checks.append((key, label, var))
             return var
 
-        make_check("deploy_mission_folder", "Deploy fresh mission folder from base game (WIPES mission folder)", options.deploy_mission_folder)
+        make_check("deploy_mission_folder", "Deploy fresh mission folder from base game (stock maps only)", options.deploy_mission_folder)
+        make_check("merge_blank_mission", "Merge blank mission files into active mission (custom maps)", options.merge_blank_mission)
+        make_check("require_mission_source_for_custom_maps", "Require blank mission source for custom maps (blocks start if missing)", options.require_mission_source_for_custom_maps)
+        make_check("validate_mission_geometry", "Validate active mission geometry matches blank source", options.validate_mission_geometry)
         make_check("backup_storage_before_start", "Backup players.db & storage_1/data before start", options.backup_storage_before_start)
-        make_check("clear_ce_storage_on_start", "Clear stale CE economy storage (forces loot rebuild)", options.clear_ce_storage_on_start)
         make_check("validate_against_sandbox", "Validate mission XML against sandbox factory files", options.validate_against_sandbox)
         make_check("sanitize_mission_economy", "Sanitize mission economy files (quarantine corrupt root XML)", options.sanitize_mission_economy)
         make_check("normalize_aircraft_lifetimes", "Normalize aircraft lifetimes", options.normalize_aircraft_lifetimes)
@@ -6466,13 +7224,21 @@ Requirements:
             cb = ttk.Checkbutton(opts_frame, text=label, variable=var)
             cb.grid(row=row, column=col, sticky=tk.W, padx=5, pady=1)
 
-        warning_label = ttk.Label(
+        xml_warning_label = ttk.Label(
             opts_frame,
             text="⚠ XML-modifying steps are enabled. Factory files may be changed.",
             foreground="red",
         )
-        warning_label.grid(row=(len(checks) + 1) // 2, column=0, columnspan=2, sticky=tk.W, padx=5, pady=(5, 0))
-        warning_label.grid_remove()
+        xml_warning_label.grid(row=(len(checks) + 1) // 2, column=0, columnspan=2, sticky=tk.W, padx=5, pady=(5, 0))
+        xml_warning_label.grid_remove()
+
+        merge_warning_label = ttk.Label(
+            opts_frame,
+            text="⚠ Blank mission merge is enabled. Map geometry files will be overwritten.",
+            foreground="orange",
+        )
+        merge_warning_label.grid(row=(len(checks) + 1) // 2 + 1, column=0, columnspan=2, sticky=tk.W, padx=5, pady=(5, 0))
+        merge_warning_label.grid_remove()
 
         def update_warning(*_args):
             if any(vars_dict[k].get() for k in (
@@ -6483,9 +7249,14 @@ Requirements:
                 "apply_spawn_loadout",
                 "apply_mod_settings_overrides",
             )):
-                warning_label.grid()
+                xml_warning_label.grid()
             else:
-                warning_label.grid_remove()
+                xml_warning_label.grid_remove()
+
+            if vars_dict["merge_blank_mission"].get():
+                merge_warning_label.grid()
+            else:
+                merge_warning_label.grid_remove()
 
         for key, _label, var in checks:
             if key in (
@@ -6495,14 +7266,17 @@ Requirements:
                 "apply_mod_integration",
                 "apply_spawn_loadout",
                 "apply_mod_settings_overrides",
+                "merge_blank_mission",
             ):
                 var.trace_add("write", update_warning)
 
         def save_options():
             new_options = DeploymentOptions(
                 deploy_mission_folder=vars_dict["deploy_mission_folder"].get(),
+                merge_blank_mission=vars_dict["merge_blank_mission"].get(),
+                require_mission_source_for_custom_maps=vars_dict["require_mission_source_for_custom_maps"].get(),
+                validate_mission_geometry=vars_dict["validate_mission_geometry"].get(),
                 backup_storage_before_start=vars_dict["backup_storage_before_start"].get(),
-                clear_ce_storage_on_start=vars_dict["clear_ce_storage_on_start"].get(),
                 validate_against_sandbox=vars_dict["validate_against_sandbox"].get(),
                 sanitize_mission_economy=vars_dict["sanitize_mission_economy"].get(),
                 normalize_aircraft_lifetimes=vars_dict["normalize_aircraft_lifetimes"].get(),
@@ -6556,12 +7330,13 @@ Requirements:
         instance_id = int(instance["id"].get() or 1)
         instance_id_str = instance["id"].get()
         config_filename = instance["config_file"].get() or f"serverDZ_{instance_id}.cfg"
+        force_redeploy = False
 
         dayz_path = self.dayz_path_var.get().strip()
         if not dayz_path:
-            return None, "DayZ Server Path is not set. Configure it in Server Control > General Settings."
+            return None, "DayZ Server Path is not set. Configure it in Server Control > General Settings.", None, None
         if not Path(dayz_path).exists():
-            return None, f"DayZ Server Path does not exist: {dayz_path}"
+            return None, f"DayZ Server Path does not exist: {dayz_path}", None, None
 
         # Use the instance root folder if set, otherwise fall back to DayZ server path.
         root_folder = instance.get("root_folder", {}).get() or ""
@@ -6572,9 +7347,9 @@ Requirements:
         try:
             instance_root.mkdir(parents=True, exist_ok=True)
         except Exception as exc:
-            return None, f"Cannot create instance directory {instance_root}: {exc}"
+            return None, f"Cannot create instance directory {instance_root}: {exc}", None, None
         if not os.access(instance_root, os.W_OK):
-            return None, f"Instance directory is not writable: {instance_root}"
+            return None, f"Instance directory is not writable: {instance_root}", None, None
 
         # Ensure the profile directory exists. Default to instance_root/profiles
         # so DayZ always has an explicit -profiles folder (required by mods such
@@ -6586,7 +7361,7 @@ Requirements:
         try:
             profile_dir.mkdir(parents=True, exist_ok=True)
         except Exception as exc:
-            return None, f"Cannot create profile directory {profile_dir}: {exc}"
+            return None, f"Cannot create profile directory {profile_dir}: {exc}", None, None
 
         # Symlink required base server files into the instance root so DayZ can
         # find dayz.gproj, addons/, dta/, etc. when launched from the instance
@@ -6594,7 +7369,7 @@ Requirements:
         try:
             self._link_base_server_files(Path(dayz_path), instance_root, config_filename)
         except Exception as exc:
-            return None, f"Failed to link base server files into {instance_root}: {exc}"
+            return None, f"Failed to link base server files into {instance_root}: {exc}", None, None
 
         # Sanitize and deploy ban.txt / whitelist.txt so the server does not
         # loop reloading malformed userlists.
@@ -6612,7 +7387,7 @@ Requirements:
                 whitelist=True,
             )
         except Exception as exc:
-            return None, f"Failed to sanitize ban/whitelist files: {exc}"
+            return None, f"Failed to sanitize ban/whitelist files: {exc}", None, None
 
         # Build current deployment manifest inputs so we can skip the slow
         # copy/symlink/integration steps when nothing has changed.
@@ -6633,6 +7408,61 @@ Requirements:
         spawn_loadout = per_instance_mgr.load_spawn_loadout()
         mod_settings_overrides = per_instance_mgr.load_mod_settings_overrides()
 
+        # Resolve the target mission folder name early so we can perform
+        # custom-map safety checks and later deployment with the same values.
+        world_name = self._resolve_world_name(map_display_name, workshop_dir) or map_display_name
+        if world_name.lower().startswith("dayzoffline.") or world_name.lower().startswith("dayz."):
+            mission_target_name = world_name
+            world_token = world_name.split(".", 1)[1]
+        else:
+            mission_target_name = f"dayzOffline.{world_name}"
+            world_token = world_name
+        active_mission_path = instance_root / "mpmissions" / mission_target_name
+
+        # Custom map mission-source locking. Custom maps must have a blank
+        # mission source configured, and the active mission geometry must
+        # match that source before we allow the server to start.
+        if is_custom_world(world_token):
+            source_ok = False
+            source_msgs: List[str] = []
+            if mission_source_path is not None:
+                source_ok, source_msgs = validate_blank_mission_source(mission_source_path)
+                for msg in source_msgs:
+                    self.log_text.insert(
+                        tk.END,
+                        f"[{self._get_timestamp()}] Instance {instance_id} blank source: {msg}\n",
+                    )
+
+            if options.require_mission_source_for_custom_maps and not source_ok:
+                return None, (
+                    f"Instance {instance_id} is configured for custom map "
+                    f"'{map_display_name}' but has no valid blank mission source. "
+                    f"Set Mission Path in the instance editor to the map's blank "
+                    f"mission folder, or disable 'Require blank mission source for "
+                    f"custom maps'."
+                ), None, None
+
+            if (
+                options.validate_mission_geometry
+                and source_ok
+                and active_mission_path.exists()
+            ):
+                geom_ok, geom_msgs = validate_active_mission_geometry(
+                    active_mission_path, mission_source_path
+                )
+                for msg in geom_msgs:
+                    self.log_text.insert(
+                        tk.END,
+                        f"[{self._get_timestamp()}] Instance {instance_id} geometry: {msg}\n",
+                    )
+                if not geom_ok and not options.merge_blank_mission:
+                    return None, (
+                        f"Instance {instance_id} active mission geometry does not "
+                        f"match the blank source for '{map_display_name}'. Enable "
+                        f"'Merge blank mission files into active mission' to repair, "
+                        f"or fix the mission folder manually."
+                    ), None, None
+
         # Optional safety backup before any changes.
         if options.backup_storage_before_start:
             backup_ok, backup_msg, _backup_path = self._backup_instance_storage_before_start(
@@ -6643,19 +7473,11 @@ Requirements:
                 f"[{self._get_timestamp()}] Instance {instance_id}: {backup_msg}\n",
             )
             if not backup_ok:
-                return None, backup_msg
+                return None, backup_msg, None, None
 
         # Optional sandbox validation.  If enabled and the mission XML differs
         # from factory files, warn but do not block unless XML modifications are
         # also enabled.
-        mission_target_name = self._resolve_world_name(map_display_name, workshop_dir)
-        if mission_target_name:
-            if mission_target_name.lower().startswith("dayzoffline.") or mission_target_name.lower().startswith("dayz."):
-                pass
-            else:
-                mission_target_name = f"dayzOffline.{mission_target_name}"
-        else:
-            mission_target_name = ""
 
         if options.validate_against_sandbox and mission_target_name:
             valid, validation_msgs = self._validate_mission_against_sandbox(
@@ -6675,7 +7497,7 @@ Requirements:
                     "A backup of players.db and storage_1/data was already created.\n\n"
                     "Do you want to continue?",
                 ):
-                    return None, "Aborted by user due to sandbox mismatch."
+                    return None, "Aborted by user due to sandbox mismatch.", None, None
 
         # Require explicit confirmation before any XML-modifying step runs.
         if options.require_confirmation_for_xml_changes and options.any_xml_modification_enabled():
@@ -6698,7 +7520,7 @@ Requirements:
                 + "\n".join(f"  • {s}" for s in enabled_steps)
                 + "\n\nA backup was already created. Continue?",
             ):
-                return None, "Aborted by user: XML modifications not confirmed."
+                return None, "Aborted by user: XML modifications not confirmed.", None, None
 
         # Mod integration state affects which XML fragments are merged.
         mod_integration_state = ModIntegrationManager(instance_root).load_state()
@@ -6724,6 +7546,7 @@ Requirements:
                 f"[{self._get_timestamp()}] Instance {instance_id}: deployment manifest matches ({skip_reason}); skipping slow deployment steps.\n",
             )
             deployed_mods_str = mods_str
+            mission_target = mission_target_name
         else:
             self.log_text.insert(
                 tk.END,
@@ -6732,222 +7555,132 @@ Requirements:
             try:
                 deployed_mods_str = self._deploy_mods_and_keys(instance_root, mods_str)
             except Exception as exc:
-                return None, f"Failed to deploy mods/keys: {exc}"
+                return None, f"Failed to deploy mods/keys: {exc}", None, None
 
             try:
                 # Preserve the current mission folder by default.  Only replace
                 # it when the user explicitly enables "Deploy fresh mission
-                # folder from base game".
+                # folder".
                 mission_msg, mission_target = self._deploy_mission_folder(
                     instance_root=instance_root,
                     dayz_path=Path(dayz_path),
                     map_display_name=map_display_name,
                     workshop_dir=workshop_dir,
                     mission_source_path=mission_source_path,
-                    force_fresh=False,
+                    force_fresh=options.deploy_mission_folder,
+                    require_source_for_custom_maps=options.require_mission_source_for_custom_maps,
                 )
                 self.log_text.insert(
                     tk.END,
                     f"[{self._get_timestamp()}] Instance {instance_id} mission: {mission_msg}\n",
                 )
                 if mission_msg.startswith("ERROR"):
-                    return None, mission_msg
-                if mission_target:
-                    if options.sanitize_mission_economy:
-                        sanitize_msg = self._sanitize_mission_economy_files(
-                            instance_root, mission_target
-                        )
-                        self.log_text.insert(
-                            tk.END,
-                            f"[{self._get_timestamp()}] Instance {instance_id} "
-                            f"economy sanitize: {sanitize_msg}\n",
-                        )
-                    if options.normalize_aircraft_lifetimes:
-                        lifetime_msg = self._normalize_aircraft_lifetimes(
-                            instance_root, mission_target
-                        )
-                        self.log_text.insert(
-                            tk.END,
-                            f"[{self._get_timestamp()}] Instance {instance_id} "
-                            f"aircraft lifetime: {lifetime_msg}\n",
-                        )
-                    if options.repair_nominal_values:
-                        nominal_msg = self._repair_nominal_values_on_deploy(
-                            instance_root, mission_target
-                        )
-                        self.log_text.insert(
-                            tk.END,
-                            f"[{self._get_timestamp()}] Instance {instance_id} "
-                            f"nominal repair: {nominal_msg}\n",
-                        )
+                    return None, mission_msg, None, None
             except Exception as exc:
-                return None, f"Failed to deploy mission folder: {exc}"
-
-            if options.apply_mod_integration:
-                try:
-                    mod_result = self._apply_mod_integration_to_instance(
-                        instance_root,
-                        target_name=mission_target_name,
-                    )
-                    for msg in mod_result.messages:
-                        self.log_text.insert(
-                            tk.END,
-                            f"[{self._get_timestamp()}] Mod integration: {msg}\n",
-                        )
-                    for warning in mod_result.warnings:
-                        self.log_text.insert(
-                            tk.END,
-                            f"[{self._get_timestamp()}] Mod integration warning: "
-                            f"{warning}\n",
-                        )
-                    for error in mod_result.errors:
-                        self.log_text.insert(
-                            tk.END,
-                            f"[{self._get_timestamp()}] Mod integration ERROR: "
-                            f"{error}\n",
-                        )
-                    if not mod_result.ok:
-                        return None, f"Mod integration failed: {'; '.join(mod_result.errors)}"
-                except Exception as exc:
-                    return None, f"Failed to apply mod integration: {exc}"
-
-            if options.apply_spawn_loadout or options.apply_mod_settings_overrides:
-                try:
-                    mission_dir = ModIntegrationManager(instance_root)._find_mission_dir()
-                    workshop_path = Path(workshop_dir) if workshop_dir else None
-
-                    if options.apply_spawn_loadout and mission_dir is not None:
-                        self.log_text.insert(
-                            tk.END,
-                            f"[{self._get_timestamp()}] Applying spawn loadout to "
-                            f"{mission_dir.name}...\n",
-                        )
-                        self.log_text.update_idletasks()
-                        ok, messages = per_instance_mgr.apply_spawn_loadout(
-                            mission_dir, workshop_path
-                        )
-                        for msg in messages:
-                            self.log_text.insert(
-                                tk.END,
-                                f"[{self._get_timestamp()}] Spawn loadout: {msg}\n",
-                            )
-                        if not ok:
-                            return None, "One or more spawn loadout entries failed."
-
-                    if options.apply_mod_settings_overrides:
-                        ok, messages = per_instance_mgr.apply_mod_settings_overrides(
-                            instance_root, mission_dir
-                        )
-                        for msg in messages:
-                            self.log_text.insert(
-                                tk.END,
-                                f"[{self._get_timestamp()}] Mod settings: {msg}\n",
-                            )
-                        if not ok:
-                            return None, "One or more mod-settings overrides failed."
-                except Exception as exc:
-                    return None, f"Failed to apply per-instance configuration: {exc}"
+                return None, f"Failed to deploy mission folder: {exc}", None, None
 
             # Save the manifest only after a successful full deployment.
             manifest_mgr.save(current_manifest)
 
-        # Final validation: every mission XML file that could be fed to DayZ
-        # must parse and have the expected structure.  This catches broken mod
-        # XML that survived earlier repairs or was introduced by other steps.
-        if mission_target_name:
-            final_ok, final_msgs = self._validate_final_mission_xml(
-                instance_root, mission_target_name
+        # --- Checkbox-driven maintenance steps (run on every start if enabled) ---
+
+        if (
+            options.merge_blank_mission
+            and mission_source_path is not None
+            and mission_source_path.exists()
+            and is_custom_world(world_token)
+            and mission_target
+        ):
+            active_mission = instance_root / "mpmissions" / mission_target
+            merge_ok, merge_msgs = merge_blank_mission(
+                mission_source_path, active_mission
             )
-            for msg in final_msgs:
+            for msg in merge_msgs:
+                self.log_text.insert(
+                    tk.END,
+                    f"[{self._get_timestamp()}] Instance {instance_id} merge: {msg}\n",
+                )
+            if not merge_ok:
+                return None, f"Failed to merge blank mission: {merge_msgs[-1]}", None, None
+
+        if mission_target:
+            if options.sanitize_mission_economy:
+                sanitize_msg = self._sanitize_mission_economy_files(
+                    instance_root, mission_target
+                )
                 self.log_text.insert(
                     tk.END,
                     f"[{self._get_timestamp()}] Instance {instance_id} "
-                    f"final XML: {msg}\n",
+                    f"economy sanitize: {sanitize_msg}\n",
                 )
-            if not final_ok:
-                error_summary = "; ".join(
-                    msg for msg in final_msgs
-                    if "ERROR" in msg or "Cannot read" in msg or "MISSING" in msg
+            if options.normalize_aircraft_lifetimes:
+                lifetime_msg = self._normalize_aircraft_lifetimes(
+                    instance_root, mission_target
                 )
-                return (
-                    None,
-                    f"Final mission XML validation failed. Aborting start. {error_summary}",
-                    None,
-                    None,
+                self.log_text.insert(
+                    tk.END,
+                    f"[{self._get_timestamp()}] Instance {instance_id} "
+                    f"aircraft lifetime: {lifetime_msg}\n",
                 )
-
-            # Central Economy caches parsed XML in storage_1/data/*.bin.  If the
-            # source XML changed since the last start, the stale cache will be
-            # restored and new/updated types (especially weapons added by mods)
-            # will be ignored with "Type ... will be ignored" warnings.  Detect
-            # that case and clear the cache after backing it up.
-            if mission_target_name:
-                from dayzconfigmaster.economy.ce_storage import (
-                    backup_and_clear_ce_storage,
-                    economy_storage_needs_refresh,
-                    store_economy_hashes,
+            if options.repair_nominal_values:
+                nominal_msg = self._repair_nominal_values_on_deploy(
+                    instance_root, mission_target
+                )
+                self.log_text.insert(
+                    tk.END,
+                    f"[{self._get_timestamp()}] Instance {instance_id} "
+                    f"nominal repair: {nominal_msg}\n",
                 )
 
-                stale, current_hashes, _previous_hashes = economy_storage_needs_refresh(
-                    instance_root, mission_target_name
-                )
-                if stale:
-                    if options.clear_ce_storage_on_start:
-                        ce_ok, ce_msg, _ce_backup = backup_and_clear_ce_storage(
-                            instance_root,
-                            mission_target_name,
-                            backup_label=f"before_start",
-                        )
+        if options.apply_mod_integration:
+            try:
+                self._apply_mod_integration_to_instance(instance_root)
+            except Exception as exc:
+                return None, f"Failed to apply mod integration: {exc}", None, None
+
+        if options.apply_spawn_loadout or options.apply_mod_settings_overrides:
+            try:
+                mission_dir = ModIntegrationManager(instance_root)._find_mission_dir()
+                workshop_path = Path(workshop_dir) if workshop_dir else None
+
+                if options.apply_spawn_loadout and mission_dir is not None:
+                    self.log_text.insert(
+                        tk.END,
+                        f"[{self._get_timestamp()}] Applying spawn loadout to "
+                        f"{mission_dir.name}...\n",
+                    )
+                    self.log_text.update_idletasks()
+                    ok, messages = per_instance_mgr.apply_spawn_loadout(
+                        mission_dir, workshop_path
+                    )
+                    for msg in messages:
                         self.log_text.insert(
                             tk.END,
-                            f"[{self._get_timestamp()}] Instance {instance_id} "
-                            f"CE storage: {ce_msg}\n",
+                            f"[{self._get_timestamp()}] Spawn loadout: {msg}\n",
                         )
-                        if not ce_ok:
-                            return None, f"Failed to clear CE storage: {ce_msg}", None, None
-                    else:
-                        warn_msg = (
-                            "CE economy storage appears stale (mission XML changed "
-                            "since last start). Weapons/loot may not spawn until "
-                            "storage_1/data/*.bin is deleted."
-                        )
+                    if not ok:
+                        return None, "One or more spawn loadout entries failed.", None, None
+
+                if options.apply_mod_settings_overrides:
+                    ok, messages = per_instance_mgr.apply_mod_settings_overrides(
+                        instance_root, mission_dir
+                    )
+                    for msg in messages:
                         self.log_text.insert(
                             tk.END,
-                            f"[{self._get_timestamp()}] WARNING Instance {instance_id}: "
-                            f"{warn_msg}\n",
+                            f"[{self._get_timestamp()}] Mod settings: {msg}\n",
                         )
-                        if options.require_confirmation_for_xml_changes:
-                            if messagebox.askyesno(
-                                "Stale CE Storage",
-                                f"{warn_msg}\n\n"
-                                "Delete storage_1/data/*.bin now to force a rebuild?",
-                            ):
-                                ce_ok, ce_msg, _ce_backup = backup_and_clear_ce_storage(
-                                    instance_root,
-                                    mission_target_name,
-                                    backup_label="before_start",
-                                )
-                                self.log_text.insert(
-                                    tk.END,
-                                    f"[{self._get_timestamp()}] Instance {instance_id} "
-                                    f"CE storage: {ce_msg}\n",
-                                )
-                                if not ce_ok:
-                                    return None, f"Failed to clear CE storage: {ce_msg}", None, None
-                            else:
-                                self.log_text.insert(
-                                    tk.END,
-                                    f"[{self._get_timestamp()}] Instance {instance_id}: "
-                                    "continuing with existing CE storage.\n",
-                                )
-                store_economy_hashes(instance_root, current_hashes)
+                    if not ok:
+                        return None, "One or more mod-settings overrides failed.", None, None
+            except Exception as exc:
+                return None, f"Failed to apply per-instance configuration: {exc}", None, None
 
         # Generate the config content for this instance.
         if cfg_content is None or not cfg_content:
             all_configs = self._build_instance_cfgs_content()
             cfg_content = all_configs.get(config_filename, "")
             if not cfg_content:
-                return None, f"Could not generate config content for {config_filename}"
+                return None, f"Could not generate config content for {config_filename}", None, None
 
             # Also write Effects & Triggers files for this instance.
             for filename, content in all_configs.items():
@@ -6957,13 +7690,33 @@ Requirements:
                     try:
                         (instance_root / filename).write_text(content, encoding="utf-8")
                     except Exception as exc:
-                        return None, f"Failed to write {instance_root / filename}: {exc}"
+                        return None, f"Failed to write {instance_root / filename}: {exc}", None, None
 
         cfg_path = instance_root / config_filename
         try:
             cfg_path.write_text(cfg_content, encoding="utf-8")
         except Exception as exc:
-            return None, f"Failed to write {cfg_path}: {exc}"
+            return None, f"Failed to write {cfg_path}: {exc}", None, None
+
+        # Final mission XML audit. Parse errors or unexpected roots are logged
+        # and block startup; missing optional files are only warnings.
+        if mission_target_name:
+            final_ok, final_msgs = self._validate_final_mission_xml(
+                instance_root, mission_target_name
+            )
+            for msg in final_msgs:
+                self.log_text.insert(
+                    tk.END,
+                    f"[{self._get_timestamp()}] Instance {instance_id} final validation: {msg}\n",
+                )
+            if not final_ok:
+                return (
+                    None,
+                    f"Instance {instance_id} final mission XML validation failed. "
+                    f"See log for details.",
+                    None,
+                    None,
+                )
 
         return instance_root, config_filename, deployed_mods_str, profile_dir
 
@@ -7167,6 +7920,94 @@ Requirements:
 
         return None
 
+    def _ensure_mission_folder_before_preflight(
+        self,
+        instance: Dict[str, Any],
+    ) -> Tuple[bool, str]:
+        """Deploy the mission folder before preflight if it is missing.
+
+        This lightweight step ensures that a fresh or purged instance has a
+        mission directory for preflight to validate. The full deployment in
+        `_prepare_instance_files` will still run afterwards and may refresh it.
+
+        Returns:
+            (ok, message)
+        """
+        from dayzconfigmaster.config.per_instance_config import PerInstanceConfigManager
+
+        instance_id = int(instance["id"].get() or 1)
+        dayz_path = self.dayz_path_var.get().strip()
+        if not dayz_path or not Path(dayz_path).exists():
+            return True, "DayZ server path not set; skipping mission pre-deploy."
+
+        root_folder = instance.get("root_folder", {}).get() or ""
+        root_folder = self._sanitize_instance_root(root_folder, instance_id)
+        instance_root = Path(root_folder) if root_folder else Path(dayz_path)
+
+        map_display_name = instance.get("map", {}).get() or ""
+        if not map_display_name:
+            return True, "No map selected; skipping mission pre-deploy."
+
+        workshop_dir = self._get_workshop_directory() or ""
+        world_name = self._resolve_world_name(map_display_name, workshop_dir) or map_display_name
+        if world_name.lower().startswith("dayzoffline.") or world_name.lower().startswith("dayz."):
+            target_name = world_name
+        else:
+            target_name = f"dayzOffline.{world_name}"
+
+        active_mission = instance_root / "mpmissions" / target_name
+        if active_mission.exists() and active_mission.is_dir():
+            return True, f"Mission folder {target_name} already exists."
+
+        mission_source = instance.get("mission_path")
+        mission_source_str = mission_source.get() if mission_source is not None else ""
+        mission_source_path = Path(mission_source_str) if mission_source_str.strip() else None
+
+        per_instance_mgr = PerInstanceConfigManager(instance_root)
+        options = per_instance_mgr.load_deployment_options()
+
+        # If the user has not enabled any mission-deployment step and has not
+        # supplied a mission source, there is nothing we can do pre-preflight.
+        if (
+            not options.deploy_mission_folder
+            and not options.merge_blank_mission
+            and mission_source_path is None
+        ):
+            return True, (
+                f"Mission folder {target_name} is missing and no deployment source "
+                f"is configured. Preflight will report this."
+            )
+
+        mission_msg, deployed_target = self._deploy_mission_folder(
+            instance_root=instance_root,
+            dayz_path=Path(dayz_path),
+            map_display_name=map_display_name,
+            workshop_dir=workshop_dir,
+            mission_source_path=mission_source_path,
+            force_fresh=options.deploy_mission_folder,
+            require_source_for_custom_maps=options.require_mission_source_for_custom_maps,
+        )
+        if mission_msg.startswith("ERROR"):
+            return False, mission_msg
+
+        # If merge is enabled for a custom map, overlay geometry now so
+        # preflight validates the corrected files.
+        world_token = target_name.split(".", 1)[1]
+        if (
+            options.merge_blank_mission
+            and mission_source_path is not None
+            and mission_source_path.exists()
+            and is_custom_world(world_token)
+            and deployed_target
+        ):
+            active_mission = instance_root / "mpmissions" / deployed_target
+            merge_ok, merge_msgs = merge_blank_mission(mission_source_path, active_mission)
+            if not merge_ok:
+                return False, f"Failed to merge blank mission: {merge_msgs[-1]}"
+            mission_msg += " (blank mission merged for preflight)"
+
+        return True, mission_msg
+
     def _deploy_mission_folder(
         self,
         instance_root: Path,
@@ -7175,6 +8016,7 @@ Requirements:
         workshop_dir: str,
         mission_source_path: Optional[Path] = None,
         force_fresh: bool = False,
+        require_source_for_custom_maps: bool = True,
     ) -> Tuple[str, str]:
         """Ensure the mission folder required by serverDZ.cfg exists.
 
@@ -7182,10 +8024,15 @@ Requirements:
         user-supplied mission folder into instance_root/mpmissions/ as
         dayzOffline.<world>. An existing real mission directory that already
         matches the target world is normally preserved so player save data and
-        custom edits are not destroyed, unless *force_fresh* is True. If a
-        workshop map does not ship a mission folder (terrain-only mods), the
-        base game's ChernarusPlus mission is copied as a starting template so
-        the server can start and the map PBOs define the terrain.
+        custom edits are not destroyed, unless *force_fresh* is True.
+
+        For custom maps (anything outside the base game's stock maps), the
+        dangerous fallback that copies ``dayzOffline.chernarusplus`` as a
+        template is disabled when *require_source_for_custom_maps* is True.
+        Custom maps must provide a blank mission source, ship one inside their
+        workshop item, or already have a real mission folder; otherwise the
+        deploy fails with an error instead of silently spawning loot under the
+        terrain.
 
         Args:
             mission_source_path: Optional explicit source directory to copy
@@ -7193,6 +8040,8 @@ Requirements:
                 already exists in the instance (unless force_fresh is True).
             force_fresh: If True, remove any existing real mission directory
                 and copy a clean mission folder from the source.
+            require_source_for_custom_maps: If True, never fall back to the
+                stock Chernarus+ mission for a custom world.
 
         Returns:
             A tuple of (short human-readable description of what was deployed,
@@ -7283,9 +8132,23 @@ Requirements:
                 shutil.copytree(candidates[0], target_link, symlinks=True)
                 return f"Copied workshop mission {target_name} from {workshop_folder.name}.", target_name
 
+        # Custom maps must never silently inherit the Chernarus+ mission
+        # folder; doing so causes loot to spawn under the terrain. If the
+        # caller requires a source for custom maps, fail hard here.
+        if require_source_for_custom_maps and is_custom_world(world_token):
+            return (
+                f"ERROR: {target_name} is a custom map and has no blank mission "
+                f"source. Set the instance Mission Path to a valid blank mission "
+                f"folder for {map_display_name}, or disable 'Require blank mission "
+                f"source for custom maps' only if you know what you are doing.",
+                "",
+            )
+
         # Terrain-only workshop maps often do not include a mission folder.
         # Fall back to the base ChernarusPlus mission as a template so the
         # server can still boot; the custom terrain PBOs provide the world.
+        # NOTE: this fallback is skipped for custom maps when the safety lock
+        # above is enabled.
         fallback_mission = dayz_path / "mpmissions" / "dayzOffline.chernarusplus"
         if fallback_mission.exists():
             shutil.copytree(fallback_mission, target_link, symlinks=True)
@@ -7614,6 +8477,55 @@ Requirements:
         result = manager.create_backup(name=backup_name)
         return result.success, result.message, result.backup_path
 
+    @staticmethod
+    def _validate_final_mission_xml(
+        instance_root: Path,
+        target_name: str,
+    ) -> Tuple[bool, List[str]]:
+        """Validate the final merged mission XML files before server start.
+
+        Checks that the mission folder exists and that the core XML files
+        parse with the expected root elements. Returns (ok, messages) where
+        each checked file is mentioned in *messages*.
+        """
+        from dayzconfigmaster.mods.xml_repair import validate_mission_xml, TARGET_TO_ROOT_TAG
+
+        mission_dir = instance_root / "mpmissions" / target_name
+        messages: List[str] = []
+        ok = True
+
+        files_to_check = [
+            Path("db") / "types.xml",
+            Path("db") / "events.xml",
+            Path("cfgspawnabletypes.xml"),
+            Path("cfgeconomycore.xml"),
+        ]
+
+        for rel in files_to_check:
+            file_path = mission_dir / rel
+            key = str(rel).replace("\\", "/")
+            if not file_path.exists():
+                messages.append(f"MISSING {key}: file does not exist.")
+                continue
+            try:
+                text = file_path.read_text(encoding="utf-8")
+            except Exception as exc:
+                messages.append(f"ERROR {key}: could not read file ({exc}).")
+                ok = False
+                continue
+
+            expected_root = TARGET_TO_ROOT_TAG.get(key, "")
+            result = validate_mission_xml(text, expected_root)
+            if result.ok:
+                messages.append(f"OK {key}: {result.message}")
+            else:
+                messages.append(f"FAIL {key}: {result.message}")
+                if result.errors:
+                    messages.extend(f"  {e}" for e in result.errors[:3])
+                ok = False
+
+        return ok, messages
+
     def _validate_mission_against_sandbox(
         self,
         instance_root: Path,
@@ -7658,106 +8570,6 @@ Requirements:
 
         if ok:
             messages.append("Mission XML matches sandbox factory files.")
-        return ok, messages
-
-    @staticmethod
-    def _validate_final_mission_xml(
-        instance_root: Path,
-        target_name: str,
-    ) -> Tuple[bool, List[str]]:
-        """Final well-formedness and structural validation before server start.
-
-        Parses every CE file that could have been touched by deployment steps
-        and validates that ``cfgeconomycore.xml`` references them.  This is the
-        last line of defence against broken mod XML corrupting the server.
-
-        Returns:
-            (ok, messages) where ok is False if any file is invalid.
-        """
-        from dayzconfigmaster.mods.xml_repair import (
-            TARGET_TO_ROOT_TAG,
-            audit_types_xml,
-            summarize_types_audit,
-            validate_cfgeconomycore,
-            validate_mission_xml,
-        )
-
-        mission_dir = instance_root / "mpmissions" / target_name
-        files_to_check: List[Tuple[Path, str]] = []
-        for rel, root_tag in TARGET_TO_ROOT_TAG.items():
-            path = mission_dir / rel
-            if path.exists():
-                files_to_check.append((path, root_tag))
-
-        messages: List[str] = []
-        ok = True
-        for path, root_tag in files_to_check:
-            try:
-                text = path.read_text(encoding="utf-8", errors="ignore")
-            except OSError as exc:
-                messages.append(f"Cannot read {path.name}: {exc}")
-                ok = False
-                continue
-            result = validate_mission_xml(text, root_tag)
-            if result.ok:
-                msg = result.message
-                if result.warnings:
-                    msg += "; " + "; ".join(result.warnings)
-                messages.append(f"{path.name}: {msg}")
-            else:
-                messages.append(f"{path.name}: {result.message}")
-                for warning in result.warnings:
-                    messages.append(f"{path.name}: WARNING {warning}")
-                for error in result.errors:
-                    messages.append(f"{path.name}: ERROR {error}")
-                ok = False
-
-        core_path = mission_dir / "cfgeconomycore.xml"
-        if core_path.exists():
-            try:
-                core_text = core_path.read_text(encoding="utf-8", errors="ignore")
-            except OSError as exc:
-                messages.append(f"Cannot read cfgeconomycore.xml: {exc}")
-                ok = False
-            else:
-                core_result = validate_cfgeconomycore(core_text)
-                if core_result.ok:
-                    msg = core_result.message
-                    if core_result.warnings:
-                        msg += "; " + "; ".join(core_result.warnings)
-                    messages.append(f"cfgeconomycore.xml: {msg}")
-                else:
-                    messages.append(f"cfgeconomycore.xml: {core_result.message}")
-                    for warning in core_result.warnings:
-                        messages.append(f"cfgeconomycore.xml: WARNING {warning}")
-                    for error in core_result.errors:
-                        messages.append(f"cfgeconomycore.xml: ERROR {error}")
-                    ok = False
-
-        types_path = mission_dir / "db" / "types.xml"
-        if types_path.exists():
-            try:
-                types_text = types_path.read_text(encoding="utf-8", errors="ignore")
-                audit = audit_types_xml(types_text)
-                messages.append(f"types.xml audit: {summarize_types_audit(audit)}")
-                if audit.weapon_types == 0:
-                    messages.append(
-                        "types.xml audit: WARNING no weapon entries detected"
-                    )
-                if audit.zero_nominal_weapons + audit.missing_nominal_weapons > 0:
-                    names = audit.zero_nominal_names[:5]
-                    extra = (
-                        f" (+{len(audit.zero_nominal_names) - 5} more)"
-                        if len(audit.zero_nominal_names) > 5
-                        else ""
-                    )
-                    messages.append(
-                        f"types.xml audit: WARNING weapons that cannot spawn: "
-                        f"{', '.join(names)}{extra}"
-                    )
-            except OSError as exc:
-                messages.append(f"Cannot audit types.xml: {exc}")
-
         return ok, messages
 
     def _repair_nominal_values_on_deploy(
@@ -7848,7 +8660,7 @@ Requirements:
         """Internal implementation: start a single DayZ server instance."""
         valid, error = self._validate_dayz_server_path()
         if not valid:
-            self._show_copyable_error("Error", error)
+            messagebox.showerror("Error", error)
             return
 
         instance_id = instance['id'].get()
@@ -7871,7 +8683,16 @@ Requirements:
         backup_ok, backup_msg, backup_path = self._ensure_instance_storage_backup(instance)
         self.log_text.insert(tk.END, f"[{self._get_timestamp()}] {backup_msg}\n")
         if not backup_ok:
-            self._show_copyable_error("Backup Error", backup_msg)
+            messagebox.showerror("Backup Error", backup_msg)
+            return
+
+        # Pre-deploy the mission folder so preflight has something to validate.
+        # This is needed when the user has purged mpmissions/ or is starting
+        # a custom-map instance for the first time.
+        preflight_prep_ok, preflight_prep_msg = self._ensure_mission_folder_before_preflight(instance)
+        self.log_text.insert(tk.END, f"[{self._get_timestamp()}] {preflight_prep_msg}\n")
+        if not preflight_prep_ok:
+            messagebox.showerror("Mission Folder Error", preflight_prep_msg)
             return
 
         # Run filesystem/database preflight checks before deployment.
@@ -7883,7 +8704,7 @@ Requirements:
         # Ensure config and instance files are written in-place before starting.
         instance_root, config_filename, deployed_mods_str, profile_dir = self._prepare_instance_files(instance)
         if instance_root is None:
-            self._show_copyable_error("Instance Preparation Error", config_filename)
+            messagebox.showerror("Instance Preparation Error", config_filename)
             return
 
         try:
@@ -7980,12 +8801,12 @@ Requirements:
                     tk.END,
                     f"[{self._get_timestamp()}] ERROR Instance {instance_id}: {msg}\n"
                 )
-                self._show_copyable_error("Server Error", msg)
+                messagebox.showerror("Server Error", msg)
         except Exception as e:
             error_msg = f"Error starting instance {instance_id}: {str(e)}"
             self.status_var.set(error_msg)
             self.log_text.insert(tk.END, f"[{self._get_timestamp()}] ERROR: {error_msg}\n")
-            self._show_copyable_error("Server Error", error_msg)
+            messagebox.showerror("Server Error", error_msg)
 
     def _stop_single_instance(self, instance: Dict[str, Any]):
         """Stop a single DayZ server instance."""
@@ -8041,7 +8862,7 @@ Requirements:
         """Internal implementation: start all enabled instances."""
         valid, error = self._validate_dayz_server_path()
         if not valid:
-            self._show_copyable_error("Error", error)
+            messagebox.showerror("Error", error)
             return
 
         dayz_path = self.dayz_path_var.get().strip()
@@ -8092,10 +8913,6 @@ Requirements:
                     self.log_text.insert(
                         tk.END,
                         f"[{self._get_timestamp()}] ERROR Instance {instance_id}: {config_filename}\n"
-                    )
-                    self._show_copyable_error(
-                        f"Instance {instance_id} Preparation Error",
-                        config_filename,
                     )
                     continue
 
@@ -8270,7 +9087,7 @@ Requirements:
         """Internal implementation: start the DayZ server."""
         valid, error = self._validate_dayz_server_path()
         if not valid:
-            self._show_copyable_error("Error", error)
+            messagebox.showerror("Error", error)
             return
 
         if self._single_server_running:
@@ -8305,7 +9122,7 @@ Requirements:
         backup_ok, backup_msg, backup_path = self._ensure_instance_storage_backup(pseudo_instance)
         self.log_text.insert(tk.END, f"[{self._get_timestamp()}] {backup_msg}\n")
         if not backup_ok:
-            self._show_copyable_error("Backup Error", backup_msg)
+            messagebox.showerror("Backup Error", backup_msg)
             return
 
         # Run filesystem/database preflight checks before deployment.
@@ -8318,7 +9135,7 @@ Requirements:
             pseudo_instance, cfg_content=cfg_content
         )
         if instance_root is None:
-            self._show_copyable_error("Instance Preparation Error", config_path)
+            messagebox.showerror("Instance Preparation Error", config_path)
             return
         self._last_instance_root = instance_root
 
@@ -10511,6 +11328,7 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
         workshop_dir = self._get_workshop_directory() or ""
         resolved_maps: Dict[str, str] = {}
         resolved_mods: Dict[int, str] = {}
+        resolved_server_configs: Dict[int, InstanceServerConfig] = {}
         for instance in self._instance_vars:
             display_name = instance.get("map", {}).get() or base_config.get("map_name", "")
             if display_name and display_name not in resolved_maps:
@@ -10520,6 +11338,14 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
             instance_id = int(instance.get("id", {}).get() or 1)
             resolved_mods[instance_id] = self._get_instance_mods(instance)
 
+            # Load any per-instance serverDZ.cfg overrides stored in the
+            # instance's dcm_config/server_config.json file.
+            instance_root = self._resolve_instance_root(instance)
+            if instance_root is not None:
+                resolved_server_configs[instance_id] = PerInstanceConfigManager(
+                    instance_root
+                ).load_server_config()
+
         base_name = get_value("Server Name", "DayZ Server")
         instance_cfgs = generate_instance_cfgs(
             base_name,
@@ -10527,6 +11353,7 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
             self._instance_vars,
             resolved_maps=resolved_maps,
             resolved_mods=resolved_mods,
+            resolved_server_configs=resolved_server_configs,
         )
 
         # Flatten to filename-keyed dict and include per-instance Effects & Triggers
@@ -11326,98 +12153,152 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
         """
         Update the server config UI with values from a ServerConfig object.
 
-        Populates all input widgets with values from the loaded configuration.
+        Populates all Core tab widgets from the loaded configuration. Core
+        fields use the persistent StringVars in ``_core_string_vars`` so the
+        values survive even when other tabs (e.g. House Cleaning) reuse the
+        same display name for a different widget.
         """
-        def set_entry(name, value):
-            entry, _ = self.input_widgets.get(name, (None, None))
-            if entry:
-                entry.delete(0, tk.END)
-                entry.insert(0, str(value))
+        # Suppress per-instance save traces while bulk-loading values so an
+        # accidentally-selected instance does not absorb the loaded config.
+        was_loading = getattr(self, "_core_loading", False)
+        self._core_loading = True
 
-        def set_combo(name, value, options):
-            combo, _ = self.input_widgets.get(name, (None, None))
-            if combo:
-                if value in options:
-                    combo.set(value)
-                elif isinstance(value, int) and 0 <= value < len(options):
-                    combo.set(options[value])
+        errors: List[str] = []
+
+        def _fmt_binary(value: Any, yes: str = "1 (Yes)", no: str = "0 (No)") -> str:
+            ival = int(value) if value is not None else 0
+            return yes if ival else no
+
+        def _fmt_lighting(value: Any) -> str:
+            ival = int(value) if value is not None else 0
+            return "1 (Dark)" if ival else "0 (Bright)"
+
+        def _fmt_verify(value: Any) -> str:
+            ival = int(value) if value is not None else 2
+            options = ["0 (Off)", "1 (Debug)", "2 (Verify)"]
+            if 0 <= ival < len(options):
+                return options[ival]
+            return options[2]
+
+        def _set_core_str(field_name: str, value: Any) -> None:
+            if value is None:
+                return
+            try:
+                self._core_set_field_value(field_name, str(value))
+            except Exception as exc:
+                errors.append(f"{field_name}: {exc}")
 
         try:
             # Basic settings
-            if config.name:
-                set_entry("Server Name", config.name)
-            if isinstance(config.port, int):
-                set_entry("Server Port", config.port)
-            if isinstance(config.query_port, int):
-                set_entry("Query Port", config.query_port)
-            if isinstance(config.max_players, int):
-                set_entry("Max Players", config.max_players)
-            if config.password:
-                set_entry("Server Password", config.password)
-            if config.password_admin:
-                set_entry("Admin Password", config.password_admin)
-            if config.description:
-                set_entry("Description", config.description)
+            _set_core_str("Server Name", config.name)
+            _set_core_str("Server Port", config.port)
+            _set_core_str("Query Port", config.query_port)
+            _set_core_str("Max Players", config.max_players)
+            _set_core_str("Server Password", config.password)
+            _set_core_str("Admin Password", config.password_admin)
+            _set_core_str("Description", config.description)
             if config.game_mode:
                 combo, _ = self.input_widgets.get("Game Mode", (None, None))
                 if combo:
                     for val in list(combo['values']):
                         if config.game_mode.lower() in val.lower():
-                            combo.set(val)
+                            self._core_set_field_value("Game Mode", val)
                             break
-            if isinstance(config.map_size, int):
-                set_entry("Map Size", config.map_size)
-            if config.map_name:
-                set_entry("Map Name", config.map_name)
 
             # Time & weather
-            if config.server_time:
-                set_entry("Server Time", config.server_time)
-            set_entry("Time Acceleration", getattr(config, 'server_time_acceleration', 1.0))
-            set_entry("Night Time Acceleration", getattr(config, 'server_night_time_acceleration', 1.0))
-            set_combo("Persistent Time", getattr(config, 'server_time_persistent', 0), ["0 (No)", "1 (Yes)"])
-            if config.time_settings:
+            _set_core_str("Server Time", config.server_time)
+            _set_core_str("Time Acceleration", getattr(config, 'server_time_acceleration', 1.0))
+            _set_core_str("Night Time Acceleration", getattr(config, 'server_night_time_acceleration', 1.0))
+            self._core_set_field_value(
+                "Persistent Time",
+                _fmt_binary(getattr(config, 'server_time_persistent', 0)),
+            )
+
+            # Security
+            self._core_set_field_value(
+                "Enable Whitelist", _fmt_binary(getattr(config, 'enable_whitelist', 0))
+            )
+            self._core_set_field_value(
+                "Verify Signatures", _fmt_verify(getattr(config, 'verify_signatures', 2))
+            )
+            self._core_set_field_value(
+                "Force Same Build", _fmt_binary(getattr(config, 'force_same_build', 1))
+            )
+
+            # Voice & view
+            self._core_set_field_value(
+                "Disable VoN", _fmt_binary(getattr(config, 'disable_von', 0))
+            )
+            _set_core_str("VoN Codec Quality", getattr(config, 'von_codec_quality', 20))
+            self._core_set_field_value(
+                "Disable 3rd Person", _fmt_binary(getattr(config, 'disable_3rd_person', 0))
+            )
+            self._core_set_field_value(
+                "Disable Crosshair", _fmt_binary(getattr(config, 'disable_crosshair', 0))
+            )
+            self._core_set_field_value(
+                "Disable Personal Light",
+                _fmt_binary(getattr(config, 'disable_personal_light', 1)),
+            )
+            self._core_set_field_value(
+                "Lighting Config", _fmt_lighting(getattr(config, 'lighting_config', 0))
+            )
+            _set_core_str("Shard ID", getattr(config, 'shard_id', ""))
+
+            # Network
+            _set_core_str("Guaranteed Updates", getattr(config, 'guaranteed_updates', 1))
+            _set_core_str(
+                "Login Queue Concurrent", getattr(config, 'login_queue_concurrent_players', 5)
+            )
+            _set_core_str(
+                "Login Queue Max", getattr(config, 'login_queue_max_players', 500)
+            )
+
+            # Instance & storage
+            _set_core_str("Instance ID", getattr(config, 'instance_id', 1))
+            self._core_set_field_value(
+                "Storage Auto Fix", _fmt_binary(getattr(config, 'storage_auto_fix', 1))
+            )
+
+            # Logging & advanced
+            self._core_set_field_value(
+                "Log Memory", _fmt_binary(getattr(config, 'log_memory', 1))
+            )
+            _set_core_str("Admin Logs", getattr(config, 'admin_logs', ""))
+            _set_core_str("Network Logs", getattr(config, 'network_logs', ""))
+            _set_core_str("Update Settings", getattr(config, 'update_settings', ""))
+            _set_core_str("Memory Limit", getattr(config, 'memory_limit', ""))
+            _set_core_str("Thread Count", getattr(config, 'thread_count', ""))
+
+            # Non-Core widgets that live elsewhere in the UI
+            def set_entry(name, value):
+                entry, _ = self.input_widgets.get(name, (None, None))
+                if entry is None:
+                    return
+                entry.delete(0, tk.END)
+                entry.insert(0, str(value))
+
+            if isinstance(config.map_size, int):
+                set_entry("Map Size", config.map_size)
+            if config.map_name is not None:
+                set_entry("Map Name", config.map_name)
+            if config.time_settings is not None:
                 set_entry("Time Settings", config.time_settings)
             if isinstance(config.weather, (int, float)):
                 set_entry("Weather", config.weather)
-
-            # Security
-            set_combo("Enable Whitelist", getattr(config, 'enable_whitelist', 0), ["0 (No)", "1 (Yes)"])
-
-            # Voice & view
-            set_combo("Disable VoN", getattr(config, 'disable_von', 0), ["0 (No)", "1 (Yes)"])
-            if isinstance(getattr(config, 'von_codec_quality', 20), int):
-                set_entry("VoN Codec Quality", getattr(config, 'von_codec_quality', 20))
-            set_combo("Disable 3rd Person", getattr(config, 'disable_3rd_person', 0), ["0 (No)", "1 (Yes)"])
-            set_combo("Disable Crosshair", getattr(config, 'disable_crosshair', 0), ["0 (No)", "1 (Yes)"])
-            set_combo("Disable Personal Light", getattr(config, 'disable_personal_light', 1), ["0 (No)", "1 (Yes)"])
-            set_combo("Lighting Config", getattr(config, 'lighting_config', 0), ["0 (Bright)", "1 (Dark)"])
-            if config.shard_id:
-                set_entry("Shard ID", config.shard_id)
-
-            # Network
-            if isinstance(getattr(config, 'guaranteed_updates', 1), int):
-                set_entry("Guaranteed Updates", getattr(config, 'guaranteed_updates', 1))
-            if isinstance(getattr(config, 'login_queue_concurrent_players', 5), int):
-                set_entry("Login Queue Concurrent", getattr(config, 'login_queue_concurrent_players', 5))
-            if isinstance(getattr(config, 'login_queue_max_players', 500), int):
-                set_entry("Login Queue Max", getattr(config, 'login_queue_max_players', 500))
-
-            # Instance & storage
-            if isinstance(getattr(config, 'instance_id', 1), int):
-                set_entry("Instance ID", getattr(config, 'instance_id', 1))
-            set_combo("Storage Auto Fix", getattr(config, 'storage_auto_fix', 1), ["0 (No)", "1 (Yes)"])
-
-            # Mod settings
-            if isinstance(config.verify_signatures, int):
-                options = ["0 (Off)", "1 (Debug)", "2 (Verify)"]
-                set_combo("Verify Signatures", config.verify_signatures, options)
-            if isinstance(config.force_same_build, int):
-                options = ["0 (No)", "1 (Yes)"]
-                set_combo("Force Same Build", config.force_same_build, options)
-            if config.mod_paths:
+            if config.mod_paths is not None:
                 set_entry("Mod Paths", config.mod_paths)
                 self._sync_mod_paths_to_tree(str(config.mod_paths))
 
         except Exception as e:
-            print(f"Error updating UI: {e}")
+            import traceback
+            traceback.print_exc()
+            errors.append(str(e))
+        finally:
+            # Restore the loading flag and refresh the global-default baseline
+            # so instances inherit the loaded (or current) values, not stale
+            # hardcoded defaults.
+            self._core_loading = was_loading
+            self._core_capture_global_field_values()
+            if errors:
+                print(f"_update_server_config_ui completed with errors: {errors}")

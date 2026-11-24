@@ -1,0 +1,133 @@
+# DayZConfigMaster — Path to A-Grade: Remediation Plan
+
+> Created 2026-11-24 after full repo audit (grade C+). This file is the single
+> source of truth for remediation. Work phases **in order**. Do not mark an
+> item `[x]` until its verification steps pass. Update the **Status log** at
+> the bottom with date + what was done + test results.
+
+---
+
+## Grading rubric (what "A" means here)
+
+| Dimension | Now | A-grade bar |
+|---|---|---|
+| Survival of DayZ/Steam updates | F | Version-aware deployment: app detects base-install changes, refreshes instances safely, refuses to launch with a stale runtime, and self-diagnoses launch failures with RPT evidence |
+| Safety of destructive ops | C | Every delete/overwrite goes through one path-guarded helper; no backup/restore path traversal; approval + backup policy everywhere (not just the new GUI path) |
+| Architecture | D+ | No file > ~1,500 lines; one integration engine; one backup manager; no triple-import fallbacks; no orphaned subsystems |
+| Testing | C− | CI green on every push; coverage measured; destructive + deploy paths covered; e2e "instance starts" test |
+| Release engineering | D | CI, lint, type-check baseline; no machine-specific paths; clean git tree habits |
+
+---
+## PHASE 0 — Version-currency & launch failure (the tasked issue) — P0
+
+### 0.1 Forensic findings (verified 2026-11-24)
+
+Base install (virgin control), `/home/sysadmin/.steam/steam/steamapps/common/DayZServer`:
+- **Version 1.30** (exe 2026-11-12), stock maps now: `chernarusplus`, `enoch`, **`nasdara` (NEW)**, `sakhal`.
+- The virgin control server currently **occupies ports 2302/27016** (running since Nov 23) — instances 1+ cannot bind those ports while it runs.
+
+Instances (`~/Documents/DayZProjects/instances/server1..4`):
+- Last successful DCM launch: **2026-08-15**. **Zero RPT files since then** → failures happen before the server writes anything, or logs land elsewhere.
+- Instance layout is a **hybrid of Aug 15 symlinks + stale local copies**:
+  - `DayZServer` is a **symlink** to the (now v1.30) base binary, but the app launches `DayZServer_instance_1` — a **v1.27 binary copy from Aug 12** (35,684,088 B vs base 32,206,792 B).
+  - `Steam/` (runtime state dir) is a **symlink to the base install** → shared across all 4 instances + virgin server.
+  - `CrashReporter` deliberately never linked. `nasdara` never linked (didn't exist in Aug).
+- `dcm_deployed_manifest.json` says "deployed 2026-08-15, nothing changed" → **quick-skip logic suppresses re-linking forever** unless inputs change. Steam auto-updates the base install invisibly → **silent drift, no detection, no refresh path. This is the root architectural gap.**
+- `mod_integration.json` active mods reference `@1646187754`, `@3419019141`, `@3737385977` **not present** in the instance's workshop-path mod list → stale integration state.
+- `server1/keys/` missing `PwwN_GLOBAL.bikey` present in subscribed workshop mods (verifySignatures=2 will reject that mod).
+- No `-BEpath=battleye` in DCM launch args (virgin start.sh has it).
+- SteamCMD discovery broken: repo `steamcmd` symlink → `/home/sysadmin/steamcmd` is an **empty dir**; `workshop/api.py:239` checks the repo path only.
+
+**Conclusion:** no single-line cause is provable from logs alone (none exist), but the instance runtime is a stale-diverged shadow of the v1.30 base, with quick-skip preventing healing, plus a port conflict with the running virgin server. Phase 0 fixes diagnosis first, then the structural drift problem.
+
+### 0.2 Items
+
+- [ ] **0.2.1 Launch-failure telemetry** — wrap instance start in DCM: capture stdout/stderr + exit code + `profiles/` RPT creation into `logs/dcm_launch_<instance>_<ts>.log`; classify known signatures (Text file busy, port in use, signature fail, missing dta/addons, Steam init fail). *(No more failing with zero evidence.)*
+- [ ] **0.2.2 Version fingerprint in deployment manifest** — store base-install fingerprint (DayZServer size+mtime, `dta/*.pbo` hash list, exe version line if parseable) in `dcm_deployed_manifest.json`. `compute_quick_skip_status()` must **never** quick-skip when the fingerprint changed; preflight warns "instance runtime is from v1.27, base is v1.30 — refresh".
+- [ ] **0.2.3 Base-drift refresh action** — per-instance + "all instances" *Refresh from base server*: re-run `_link_base_server_files` unconditionally, replace stale local copies (old instance binaries, `Steam/` state symlinks), re-copy keys, update manifest. GUI button + CLI (`dzl instance refresh <id>|--all`). Respects the Deployment Options approval model.
+- [ ] **0.2.4 Fix known drift defects found in forensics**:
+  - [ ] Do not symlink instance `Steam/` runtime-state dir (exclude like CrashReporter); it must be per-instance.
+  - [ ] Remove/quarantine stale non-symlink runtime copies (old `DayZServer_instance_*`) when base fingerprint changed.
+  - [ ] Add `nasdara` to `STOCK_WORLD_NAMES` (`config/mission_registry.py:32`) + audit all other hardcoded stock-map lists (`map_parser.py`, preflight, wiki).
+  - [ ] Add `-BEpath=battleye` to launch args (parity with working virgin start.sh).
+  - [ ] Key-sync check at preflight: every mod key must exist in instance `keys/` when `verifySignatures=2` (currently silent — found `PwwN_GLOBAL.bikey` missing).
+  - [ ] Auto-refresh stale `mod_integration.json` active-mod list against actual deployed mods; warn on orphans (`@1646187754` etc.).
+- [ ] **0.2.5 Port-conflict detection at preflight** — probe game/query/steam ports before launch; if occupied (e.g. virgin control server on 2302), report exactly which PID holds it instead of failing silently.
+- [ ] **0.2.6 SteamCMD discovery** — replace `workshop/api.py:239` hardcoded repo path with: config value → PATH lookup → known locations; validate the found `steamcmd.sh` is executable.
+- [ ] **0.2.7 Live verification with user present** — stop virgin control (or use spare ports), run DCM "Start in Terminal" on server1, capture the new launch log + RPT, confirm boot to "Mission loaded", then server2/3/4. Record result in Status log.
+- [ ] **0.2.8 Version-currency dashboard (small)** — Server Control header shows: base version/fingerprint date, per-instance: runtime up-to-date?, #drifted items, #missing keys, quick-skip eligible. Cheap, and it makes this whole failure class visible forever after.
+
+---
+## PHASE 1 — Safety hardening (audit §1) — P1
+
+- [ ] **1.1** Fix `restore_backup` in `backups/manager.py:172-181` and `scheduler/cron_scheduler.py:600-617`: require backup path to be an existing **directory contained in `backup_dir`** (copy guard pattern from `backups/instance_storage.py:150-154`) **before** `shutil.rmtree(dayz_server)`.
+- [ ] **1.2** One guarded destructive helper (`utils/safe_fs.py`): `safe_rmtree(path, must_be_under=...)`, `safe_restore(src, dst, backup_root=...)`; convert all 18 `shutil.rmtree` call sites; regression tests incl. traversal (`../../`) and file-as-backup cases.
+- [ ] **1.3** Retention purge: use backup **name timestamp**, not mtime (`cron_scheduler.py:549-563`, `manager.py` twin).
+- [ ] **1.4** Remove `/home/sysadmin` hardcoded paths: `gui/app.py:10927` (+ its `os.system` — use `subprocess.run(["xdg-open", ...])`), `workshop/api.py:239`; read from preferences.
+- [ ] **1.5** RCON: never default to `"rcon"` (`rcon/client.py:47`, `banlist/manager.py:303`); explicit error "RConPassword not set" instead.
+- [ ] **1.6** MCP server: mark experimental + Unix socket `0600` perms + loud startup warning; **or** delete (decide in 3.6).
+- [ ] **1.7** Commit the uncommitted ~1,900-line working set (incl. `mission_registry.py` + 2 new test files) as a coherent commit before any refactor touches `app.py`.
+
+---
+
+## PHASE 2 — Engineering baseline (audit §4) — P1 (enables everything else)
+
+- [ ] **2.1** GitHub Actions CI: `pip install -e .[dev]` → `pytest` → `ruff check` → compileall; on push + PR.
+- [ ] **2.2** Dev extras in pyproject: `pytest`, `ruff`, `coverage`; `[tool.ruff]` with lenient starter rules (E,F,W; ignore long lines initially) so CI can go green day one, tightened later.
+- [ ] **2.3** Coverage tracking: `pytest --cov=dayzconfigmaster --cov-report=term-missing`; record baseline % and fail only if it drops below the floor (ratchet upward).
+- [ ] **2.4** Git hygiene: `git rm --cached dayzconfigmaster.egg-info/*`; move `TINKER-DEBUG.MD.txt`, `aduit.md` to `references/` (already gitignored); decide fate of `wiki/extracted_code_output.txt` (28k lines) — likely `references/`.
+- [ ] **2.5** Correct `requires-python`: either test on 3.8 in CI or raise honestly to `>=3.10` (dev box is 3.13). Recommend `>=3.10`.
+- [ ] **2.6** `AGENTS.md` at repo root: architecture map, safety policy (from DEPLOYMENT_SAFETY.md), test commands, "never do X" list — so any agent/future-you follows the rules.
+
+---
+
+
+
+## PHASE 3 — Architecture decompression (audit §2) — P2
+
+> Golden rule: **extract with tests, behavior unchanged, one extraction per commit.** GUI keeps thin handlers only.
+
+- [ ] **3.1** Extract `_prepare_instance_files` (421 lines) → `server/deployment_pipeline.py` as an orchestrator (inputs: instance config + DeploymentOptions; outputs: result object + log lines). GUI calls it. **Add direct tests for the whole pipeline** (tmp dirs, fake base install). The single most safety-relevant refactor.
+- [ ] **3.2** Extract launch orchestration (`_start_server_impl`, `_start_multi_instance_servers_impl`, orphan-kill, env isolation, instance-binary naming) → `server/launch_service.py`; test with fake exe.
+- [ ] **3.3** Split `app.py` tab builders into `gui/dayztabs/*` (pattern already exists — extend it). Target: `app.py` < 1,500 lines (window setup, tab host, shared helpers only).
+- [ ] **3.4** Merge mod-integration engines: single `mods/integration/` package; `config/mod_integration.py` classification/heuristics become `mods/integration/classify.py`; keep public import shims for one release, then remove.
+- [ ] **3.5** Merge backup stacks: `backups/manager.py` + `cron_scheduler.BackupManager` + `backups/storage_backup.py` + `backups/instance_storage.py` → one `backups/` package, one restore implementation (Phase 1 guards), one retention implementation (name-based).
+- [ ] **3.6** Orphan subsystems — decide & execute each: `integration/manager.py`, `discord/`, `metrics/`, `hooks/`, `mcp/`, `gui/system_tray*.py`, `economy/ce_num.py`, `banlist/manager.py`. Options: wire into GUI/CLI, move to `labs/` with README, or delete. Default: delete unless wired by end of Phase 4.
+- [ ] **3.7** Kill triple-import fallbacks (63 blocks / 17 files): package-relative imports only; support `python -m dayzconfigmaster` + `dzl` entry point; single `main.py` shim.
+- [ ] **3.8** Replace remaining `print()` (~280) with `logging` in non-GUI modules; GUI writes to its log pane via one helper.
+
+---
+
+## PHASE 4 — Test & confidence layer (audit §3) — P2 (interleaved with 1–3)
+
+- [ ] **4.1** Tests for every Phase 1 fix (restore guards, retention, rcon error, port probe, key-sync, steamcmd discovery).
+- [ ] **4.2** CLI tests via subprocess with tmp projects root — minimum: `instance list`, `config get/set`, `preflight`, `backups list/restore`, `economy list`.
+- [ ] **4.3** `test_deployment_pipeline.py`: fake base install (incl. nasdara) + fake instances → assert link/copy/skip decisions incl. **version-fingerprint change forces refresh**.
+- [ ] **4.4** Workshop/steamcmd tests: discovery order, missing steamcmd, download command construction (mock subprocess).
+- [ ] **4.5** Golden-file tests: `cfg_generator` output vs checked-in expected `serverDZ.cfg` per known-good version; refresh per DayZ bump → config-field drift alarm.
+- [ ] **4.6** Optional-but-valuable e2e smoke: with a real `DayZServer` binary, launch in terminal mode, 15s timeout, assert RPT reaches "Mission loaded", then kill. Skip in CI; run locally as `make smoke`.
+
+---
+
+
+
+## PHASE 5 — Version-currency automation (the "never again" layer) — P3
+
+- [ ] **5.1** `DayZVersionFingerprint` module: exe stat + version string from RPT header, `dta/*.pbo` inventory hash, stock-map set detected in `mpmissions/`. Recorded on every successful deploy.
+- [ ] **5.2** Stock-map registry auto-sync: detect new/removed `dayzOffline.*` folders in the base install → auto-register as stock world (kills the `nasdara`-class bug permanently; `mission_registry.py` reads base install, falls back to hardcoded set).
+- [ ] **5.3** cfg-field drift: parse base `serverDZ.cfg` keys vs generator's known keys; unknown field in a new stock cfg → warning + one-click "add field to generator/UI".
+- [ ] **5.4** `dzl update check-server` (SteamCMD app 221100 probe) → "new server version available" banner; explicit user-triggered "Update base server + refresh all instances" workflow (stop instances → steamcmd app_update → refresh pipeline → start).
+- [ ] **5.5** Docs: new wiki page `version-currency.md` + DEPLOYMENT_SAFETY.md update + SKILL.md update ("instance won't start → check version fingerprint first").
+
+---
+
+## Definition of Done (per item)
+
+1. Code + tests committed, CI green.
+2. Checkbox ticked + one-line note in Status log.
+3. If user-facing: wiki/CHANGELOG updated in the same commit.
+
+## Status log
+
+- **2026-11-24** — Audit completed (C+). Plan file created. Phase 0 forensics done (findings in §0.1). No code changes yet.
+

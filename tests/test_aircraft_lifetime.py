@@ -369,12 +369,10 @@ def test_ensure_rffsheli_types_in_db(tmp_path: Path):
         '</types>\n'
     )
 
-    mock_response = MagicMock()
-    mock_response.read.return_value = official.encode("utf-8")
-    mock_response.__enter__ = MagicMock(return_value=mock_response)
-    mock_response.__exit__ = MagicMock(return_value=False)
-
-    with patch("dayzconfigmaster.economy.aircraft_lifetime.urlopen", return_value=mock_response):
+    # Mock the reference loader to return a parsed TypesXml from test data.
+    from dayzconfigmaster.economy.types_xml import TypesXml
+    mock_xml = TypesXml.from_text(official)
+    with patch("dayzconfigmaster.economy.aircraft_lifetime._load_rffsheli_reference", return_value=mock_xml):
         result = ensure_rffsheli_types_in_db(mission_dir)
 
     assert result.success

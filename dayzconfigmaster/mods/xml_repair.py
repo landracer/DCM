@@ -48,6 +48,7 @@ TARGET_TO_ROOT_TAG: dict[str, str] = {
     "cfglimitsdefinitionuser.xml": "user_lists",
     "cfgrandompresets.xml": "randompresets",
     "cfgenvironment.xml": "env",
+    "cfgeconomycore.xml": "economycore",
     "mapgroupproto.xml": "prototype",
     "mapgrouppos.xml": "map",
     "mapgroupcluster.xml": "map",

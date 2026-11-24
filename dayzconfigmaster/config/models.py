@@ -499,6 +499,14 @@ class ServerConfig:
     instance_id: int = 1
     storage_auto_fix: int = 1
 
+    # Logging & advanced
+    log_memory: int = 1
+    admin_logs: str = ""
+    network_logs: str = ""
+    update_settings: str = ""
+    memory_limit: str = ""
+    thread_count: str = ""
+
     # Multipliers
     base_damage_multiplier: float = 1.0
     hit_point_multiplier: float = 1.0
@@ -549,6 +557,12 @@ class ServerConfig:
             force_same_build=self.force_same_build,
             mod_paths=self.mod_paths,
             map_name=self.map_name,
+            log_memory=str(self.log_memory) if self.log_memory else "",
+            admin_logs=self.admin_logs,
+            network_logs=self.network_logs,
+            update_settings=self.update_settings,
+            memory_limit=self.memory_limit,
+            thread_count=self.thread_count,
         )
     
     @classmethod
@@ -585,6 +599,13 @@ class ServerConfig:
             'forcesamebuild': 'force_same_build',
             'mod': 'mod_paths',
             'template': 'map_name',
+            'description': 'description',
+            'logmemory': 'log_memory',
+            'adminlog': 'admin_logs',
+            'networklogs': 'network_logs',
+            'updatesettings': 'update_settings',
+            'memorylimit': 'memory_limit',
+            'threadcount': 'thread_count',
         }
 
         def _set_attr(key, value):

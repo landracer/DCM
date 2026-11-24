@@ -124,6 +124,47 @@ real mod behavior if you do not.
   `CfgWeapons` base classes.
 - The RPT log is the single source of truth.
 
+## Addon Map Trap: Copied Chernarus+ Mission Folders
+
+A silent cause of "no loot" or "spawns under the map" on custom maps is a
+mission folder that was copied from `dayzOffline.chernarusplus` and renamed
+without replacing the map geometry files.
+
+DayzConfigMaster now recognizes stock maps (Chernarus+, Enoch, Sakhal) and
+treats every other world as custom. For custom maps you can enable:
+
+- **Require blank mission source for custom maps** — blocks start/deploy if the
+  instance **Mission Path** is not set to a valid blank/reference mission folder.
+- **Merge blank mission files into active mission** — overlays map-specific
+  geometry/environment files from the blank source while preserving economy and
+  gameplay files (`db/types.xml`, `cfgspawnabletypes.xml`, `init.c`, etc.).
+- **Validate active mission geometry matches blank source** — refuses to start
+  if critical geometry files differ from the blank source (unless merge is
+  enabled).
+
+Detect bad copies by comparing `mapgrouppos.xml` sizes and coordinate ranges
+across maps. Two different maps should never have identical `mapgrouppos.xml`
+bytes or the same min/max coordinates.
+
+Files that must be map-specific:
+
+- `areaflags.map`
+- `mapgrouppos.xml`
+- `mapgroupproto.xml`
+- `mapgroupcluster*.xml`
+- `mapclusterproto.xml`
+- `cfgplayerspawnpoints.xml`
+- `cfgenvironment.xml`
+- `cfgeffectarea.json` / `cfgundergroundtriggers.json`
+
+Fix:
+
+1. Obtain the blank/reference mission folder from the map author.
+2. Set it as the instance **Mission Path** in DayzConfigMaster.
+3. Enable **Merge blank mission files into active mission**.
+4. Clear `storage_1/data/*.bin`.
+5. Re-run mod integration and validate.
+
 ## Prevention in DayzConfigMaster
 
 - Enable `clear_ce_storage_on_start` whenever mod integration is active.

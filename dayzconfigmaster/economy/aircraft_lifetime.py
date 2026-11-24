@@ -15,9 +15,6 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
-from urllib.error import URLError
-from urllib.request import urlopen
-
 from .types_xml import TypesXml, TypeEntry
 
 
@@ -467,23 +464,44 @@ def discover_aircraft_classes_from_script_logs(
     return classes
 
 
-def _is_official_rffsheli_type(name: str) -> bool:
-    """Return True if *name* is defined in the official RFFSHeli types.xml."""
-    lower = name.lower()
-    if not lower.startswith("rffsheli_"):
-        return False
-    # Cached copy of the official file, populated on first call.
-    if not hasattr(_is_official_rffsheli_type, "_names"):
-        try:
-            with urlopen(_RFFSHELI_TYPES_URL, timeout=15) as response:
-                text = response.read().decode("utf-8", errors="ignore")
-            xml = TypesXml.from_text(text)
-            _is_official_rffsheli_type._names = {
-                n.lower() for n in xml.get_all_types().keys()
-            } if xml else set()
-        except (URLError, OSError, Exception):
-            _is_official_rffsheli_type._names = set()
-    return lower in _is_official_rffsheli_type._names
+def _get_rffsheli_reference_path(mission_dir: Path) -> Path:
+    """Return the local cache path for the RFFSHeli reference types.xml."""
+    return mission_dir / "dcm_config" / "rffsheli_reference.xml"
+
+
+def _load_rffsheli_reference(mission_dir: Path) -> Optional[TypesXml]:
+    """Load the RFFSHeli reference types.xml from local cache, fetching once if needed.
+
+    The reference file is cached at ``mission_dir/dcm_config/rffsheli_reference.xml``
+    after the first successful download. Subsequent calls use the local copy
+    without any network access. If the local copy is missing and the network
+    is unavailable, returns None (non-fatal).
+    """
+    cache_path = _get_rffsheli_reference_path(mission_dir)
+
+    # Use local cache if available.
+    if cache_path.exists():
+        xml = TypesXml.from_file(str(cache_path))
+        if xml is not None:
+            return xml
+
+    # First time: attempt to download and cache.
+    try:
+        from urllib.request import urlopen
+        with urlopen(_RFFSHELI_TYPES_URL, timeout=15) as response:
+            text = response.read().decode("utf-8", errors="ignore")
+    except (OSError, Exception) as exc:
+        # Network unavailable; no local cache either. Non-fatal.
+        return None
+
+    xml = TypesXml.from_text(text)
+    if xml is None:
+        return None
+
+    # Persist for future offline use.
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(text, encoding="utf-8")
+    return xml
 
 
 def ensure_rffsheli_types_in_db(
@@ -492,15 +510,13 @@ def ensure_rffsheli_types_in_db(
 ) -> AircraftMergeResult:
     """Merge the official RFFSHeli types.xml entries into ``db/types.xml``.
 
-    The RFFSHeli mod ships many helicopter variants, wrecks, parts and
-    clothing items. The mod author's GitHub provides a reference
-    ``RFFSHelis_Types.xml`` with the correct ``<lifetime>``, ``<category>``,
-    ``<usage>`` and ``<tag>`` values. Copying missing entries into
-    ``db/types.xml`` prevents placed helicopters from despawning and lets
-    RFFSHeli loot spawn naturally.
+    Uses a locally-cached copy of the mod author's reference file
+    (``dcm_config/rffsheli_reference.xml``) which is downloaded only once on
+    first use. After that, no network access is required.
 
-    Existing entries are left untouched unless their lifetime is shorter than
-    *max_lifetime*.
+    Copies missing entries into ``db/types.xml`` and ensures their lifetime
+    is at the maximum. Existing entries with sufficient lifetime are left
+    untouched.
 
     Args:
         mission_dir: The mission folder.
@@ -517,24 +533,17 @@ def ensure_rffsheli_types_in_db(
             error=f"db/types.xml not found at {db_types}",
         )
 
-    try:
-        with urlopen(_RFFSHELI_TYPES_URL, timeout=15) as response:
-            text = response.read().decode("utf-8", errors="ignore")
-    except (URLError, OSError) as exc:
+    official_xml = _load_rffsheli_reference(mission_dir)
+    if official_xml is None:
+        # Non-fatal: no reference available (offline + no cache).
         return AircraftMergeResult(
-            success=False,
+            success=True,
             db_types_path=db_types,
-            error=f"Could not download official RFFSHeli types.xml: {exc}",
+            added=[],
+            updated=[],
         )
 
-    official_xml = TypesXml.from_text(text)
     db_xml = TypesXml.from_file(str(db_types))
-    if official_xml is None:
-        return AircraftMergeResult(
-            success=False,
-            db_types_path=db_types,
-            error="Could not parse official RFFSHeli types.xml",
-        )
     if db_xml is None:
         return AircraftMergeResult(
             success=False,
@@ -551,7 +560,6 @@ def ensure_rffsheli_types_in_db(
         name = entry.name
         existing = db_xml.get_type(name)
         if existing is None:
-            # Copy the official entry verbatim, capping lifetime at max.
             new_entry = TypeEntry(
                 name=entry.name,
                 categories=list(entry.categories),
@@ -559,9 +567,7 @@ def ensure_rffsheli_types_in_db(
                 values=list(entry.values),
                 nominal=entry.nominal,
                 min=entry.min,
-                lifetime=max(entry.lifetime, max_lifetime)
-                if entry.lifetime < max_lifetime
-                else entry.lifetime,
+                lifetime=max_lifetime,
                 restock=entry.restock,
                 quantmin=entry.quantmin,
                 quantmax=entry.quantmax,
@@ -571,7 +577,7 @@ def ensure_rffsheli_types_in_db(
             )
             db_xml.set_type(new_entry)
             added.append(name)
-        elif existing.lifetime < max_lifetime and entry.lifetime >= max_lifetime:
+        elif existing.lifetime < max_lifetime:
             existing.lifetime = max_lifetime
             db_xml.set_type(existing)
             updated.append(name)

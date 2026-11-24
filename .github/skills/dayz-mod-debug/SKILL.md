@@ -72,12 +72,72 @@ grep "will be ignored" <RPT> | grep -iE "ak|m4|mosin|sks|mp5|izh|ump|mkii"
 - [dayzconfigmaster/mods/integration.py](../../../dayzconfigmaster/mods/integration.py)
 - [dayzconfigmaster/economy/ce_storage.py](../../../dayzconfigmaster/economy/ce_storage.py)
 
+## Addon Maps: Spawns Clustered Under the Map / No Loot
+
+For custom maps (e.g. Deer Isle, Alteria, Namalsk, Sakhal) the mission folder
+must contain map-specific geometry files. A common mistake is copying the
+stock `dayzOffline.chernarusplus` mission folder and renaming it without
+replacing the map files.
+
+DayzConfigMaster now treats anything outside the three stock maps
+(Chernarus+, Enoch, Sakhal) as a custom map and can enforce a "blank mission
+source" lock: the instance editor's **Mission Path** must point to the
+author's blank/reference mission folder, and the **Merge blank mission files**
+option can overlay the correct map geometry while preserving your economy and
+mod-integration edits.
+
+Detect this by comparing `mapgrouppos.xml` coordinate ranges and file sizes:
+
+```bash
+# Coordinate range sanity check
+python3 - <<'PY'
+import xml.etree.ElementTree as ET
+from pathlib import Path
+p = Path("mpmissions/dayzOffline.deerisle/mapgrouppos.xml")
+root = ET.parse(p).getroot()
+xs, zs = [], []
+for g in root.iter("group"):
+    x, y, z = map(float, g.attrib["pos"].split())
+    xs.append(x); zs.append(z)
+print(f"groups={len(xs)}, x={min(xs):.0f}-{max(xs):.0f}, z={min(zs):.0f}-{max(zs):.0f}")
+PY
+```
+
+If two different maps have identical `mapgrouppos.xml` byte sizes and
+coordinate ranges, the folders were copied from the same base map and will
+spawn loot under the terrain or at `0,0,0`.
+
+Files that must be map-specific:
+
+- `areaflags.map`
+- `mapgrouppos.xml`
+- `mapgroupproto.xml`
+- `mapgroupcluster*.xml`
+- `mapclusterproto.xml`
+- `cfgplayerspawnpoints.xml`
+- `cfgenvironment.xml`
+- `cfgeffectarea.json` / `cfgundergroundtriggers.json`
+
+Action:
+
+1. Obtain the blank/reference mission folder for the map
+   (e.g. `empty.alteria`, `empty.deerisle`, `dayzOffline.banov`).
+2. Set the instance **Mission Path** in DayzConfigMaster to that folder.
+3. Enable **Merge blank mission files into active mission** in Deployment
+   Options to overlay map geometry while keeping your `db/types.xml`,
+   `cfgspawnabletypes.xml`, `init.c`, etc.
+4. Enable **Require blank mission source for custom maps** to block startup
+   if the source is missing or invalid.
+5. Clear `storage_1/data/*.bin`.
+6. Re-run mod integration with an explicit `target_name`.
+7. Verify with the RPT analyzer.
+
 ## Common False Trails to Avoid
 
 - The startup message "542 classes loaded" refers to script classes, not CE
   setup classes. Look for `[CE][TypeSetup]` instead.
-- A valid `types.xml` does not guarantee loot spawns; the CE cache or a broken
-  base class can still suppress everything.
+- A valid `types.xml` does not guarantee loot spawns; the CE cache, a broken
+  base class, or wrong map geometry files can still suppress everything.
 - Never test mod changes without clearing `storage_1/data/*` between runs.
 
 ## Example Verdicts

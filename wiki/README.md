@@ -36,6 +36,7 @@ This folder contains comprehensive configuration documentation:
 ### Server Management
 • **server-control.md** - Unified Server Control with General Settings, Mod Selection, Mod Integration, Ban List & Players, and Logs & Diagnostics inner tabs
 • **multi-instance-manager.md** - Running multiple server instances on same hardware
+• **core-profiles.md** - Save, load, import, and export Core serverDZ.cfg settings and per-instance overrides
 
 ### Modding & Workshop
 • **modding.md** - Configuring and managing mods for DayZ servers, including the checkbox-based mod tree, map/mod separation, and the auto-scanning Mod Settings editor

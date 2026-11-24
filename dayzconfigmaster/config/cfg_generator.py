@@ -17,6 +17,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 
+from dayzconfigmaster.config.per_instance_config import InstanceServerConfig
+
 
 def _normalize_verify_signatures(value: str) -> str:
     """Extract numeric verifySignatures value from UI string."""
@@ -296,6 +298,7 @@ def generate_instance_cfgs(
     instances: List[Dict[str, Any]],
     resolved_maps: Optional[Dict[str, str]] = None,
     resolved_mods: Optional[Dict[int, str]] = None,
+    resolved_server_configs: Optional[Dict[int, InstanceServerConfig]] = None,
 ) -> Dict[int, str]:
     """
     Generate serverDZ.cfg content for each configured instance.
@@ -315,6 +318,7 @@ def generate_instance_cfgs(
     configs = {}
     resolved_maps = resolved_maps or {}
     resolved_mods = resolved_mods or {}
+    resolved_server_configs = resolved_server_configs or {}
 
     for instance in instances:
         instance_id = int(_get_ui_value(instance.get("id", {}), "1") or 1)
@@ -330,47 +334,71 @@ def generate_instance_cfgs(
         if display_map:
             instance_name = f"{base_name} - {display_map}"
 
+        # Start from the global Core tab config, then apply any per-instance
+        # serverDZ.cfg overrides persisted for this instance.
+        instance_config = dict(base_config)
+        instance_config["name"] = instance_name
+        instance_config["map_name"] = map_name
+        instance_config["port"] = int(
+            _get_ui_value(instance.get("game_port", {}), "2302") or 2302
+        )
+        instance_config["query_port"] = int(
+            _get_ui_value(instance.get("query_port", {}), "2303") or 2303
+        )
+        instance_config["instance_id"] = instance_id
+
+        # Apply per-instance serverDZ.cfg overrides on top of the global Core
+        # values and the instance's own port/query/instance_id settings.  This
+        # allows an override to win when the user explicitly set it on the
+        # Server Config > Core tab for this instance.
+        per_instance_cfg = resolved_server_configs.get(instance_id)
+        if per_instance_cfg is not None:
+            instance_config = per_instance_cfg.apply_overrides(instance_config)
+
+        instance_config["mod_paths"] = resolved_mods.get(
+            instance_id,
+            _get_ui_value(
+                instance.get("mod_paths", {}),
+                base_config.get("mod_paths", ""),
+            ),
+        )
+        instance_config["profiles_path"] = _get_ui_value(
+            instance.get("profile", {}),
+            f"./profile{instance_id}",
+        )
+
         cfg_content = generate_server_cfg(
-            name=instance_name,
-            port=int(_get_ui_value(instance.get("game_port", {}), "2302") or 2302),
-            query_port=int(_get_ui_value(instance.get("query_port", {}), "2303") or 2303),
-            max_players=int(base_config.get("max_players", 60)),
-            password=base_config.get("password", ""),
-            password_admin=base_config.get("password_admin", ""),
-            description=base_config.get("description", ""),
-            enable_whitelist=base_config.get("enable_whitelist", "0"),
-            map_name=map_name,
-            map_size=int(base_config.get("map_size", 2000)),
-            server_time=base_config.get("server_time", "SystemTime"),
-            server_time_acceleration=float(base_config.get("server_time_acceleration", 1.0) or 1.0),
-            server_night_time_acceleration=float(base_config.get("server_night_time_acceleration", 1.0) or 1.0),
-            server_time_persistent=base_config.get("server_time_persistent", "0"),
-            disable_von=base_config.get("disable_von", "0"),
-            von_codec_quality=int(base_config.get("von_codec_quality", 20) or 20),
-            disable_3rd_person=base_config.get("disable_3rd_person", "0"),
-            disable_crosshair=base_config.get("disable_crosshair", "0"),
-            disable_personal_light=base_config.get("disable_personal_light", "1"),
-            lighting_config=_normalize_int(base_config.get("lighting_config", 0), 0),
-            shard_id=base_config.get("shard_id", ""),
-            guaranteed_updates=int(base_config.get("guaranteed_updates", 1) or 1),
-            login_queue_concurrent_players=int(base_config.get("login_queue_concurrent_players", 5) or 5),
-            login_queue_max_players=int(base_config.get("login_queue_max_players", 500) or 500),
+            name=instance_config.get("name", instance_name),
+            port=instance_config.get("port", 2302),
+            query_port=instance_config.get("query_port", 2303),
+            max_players=int(instance_config.get("max_players", 60) or 60),
+            password=instance_config.get("password", ""),
+            password_admin=instance_config.get("password_admin", ""),
+            description=instance_config.get("description", ""),
+            enable_whitelist=instance_config.get("enable_whitelist", "0"),
+            map_name=instance_config.get("map_name", map_name),
+            map_size=int(instance_config.get("map_size", 2000) or 2000),
+            server_time=instance_config.get("server_time", "SystemTime"),
+            server_time_acceleration=float(instance_config.get("server_time_acceleration", 1.0) or 1.0),
+            server_night_time_acceleration=float(instance_config.get("server_night_time_acceleration", 1.0) or 1.0),
+            server_time_persistent=instance_config.get("server_time_persistent", "0"),
+            disable_von=instance_config.get("disable_von", "0"),
+            von_codec_quality=int(instance_config.get("von_codec_quality", 20) or 20),
+            disable_3rd_person=instance_config.get("disable_3rd_person", "0"),
+            disable_crosshair=instance_config.get("disable_crosshair", "0"),
+            disable_personal_light=instance_config.get("disable_personal_light", "1"),
+            lighting_config=_normalize_int(instance_config.get("lighting_config", 0), 0),
+            shard_id=instance_config.get("shard_id", ""),
+            guaranteed_updates=int(instance_config.get("guaranteed_updates", 1) or 1),
+            login_queue_concurrent_players=int(instance_config.get("login_queue_concurrent_players", 5) or 5),
+            login_queue_max_players=int(instance_config.get("login_queue_max_players", 500) or 500),
             instance_id=instance_id,
-            storage_auto_fix=base_config.get("storage_auto_fix", "1"),
-            verify_signatures=base_config.get("verify_signatures", "2 (Verify)"),
-            force_same_build=base_config.get("force_same_build", "1 (Yes)"),
-            mod_paths=resolved_mods.get(
-                instance_id,
-                _get_ui_value(
-                    instance.get("mod_paths", {}),
-                    base_config.get("mod_paths", ""),
-                ),
-            ),
-            profiles_path=_get_ui_value(
-                instance.get("profile", {}),
-                f"./profile{instance_id}",
-            ),
-            game_mode=base_config.get("game_mode", "Survival"),
+            storage_auto_fix=instance_config.get("storage_auto_fix", "1"),
+            verify_signatures=instance_config.get("verify_signatures", "2 (Verify)"),
+            force_same_build=instance_config.get("force_same_build", "1 (Yes)"),
+            mod_paths=instance_config.get("mod_paths", ""),
+            profiles_path=instance_config.get("profiles_path", f"./profile{instance_id}"),
+            game_mode=instance_config.get("game_mode", "Survival"),
         )
 
         configs[instance_id] = cfg_content

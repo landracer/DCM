@@ -35,6 +35,9 @@ class DeploymentOptions:
     """
 
     deploy_mission_folder: bool = False
+    merge_blank_mission: bool = False
+    require_mission_source_for_custom_maps: bool = True
+    validate_mission_geometry: bool = True
     sanitize_mission_economy: bool = False
     normalize_aircraft_lifetimes: bool = False
     repair_nominal_values: bool = False
@@ -42,13 +45,15 @@ class DeploymentOptions:
     apply_spawn_loadout: bool = False
     apply_mod_settings_overrides: bool = False
     backup_storage_before_start: bool = True
-    clear_ce_storage_on_start: bool = True
     validate_against_sandbox: bool = True
     require_confirmation_for_xml_changes: bool = True
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "deploy_mission_folder": self.deploy_mission_folder,
+            "merge_blank_mission": self.merge_blank_mission,
+            "require_mission_source_for_custom_maps": self.require_mission_source_for_custom_maps,
+            "validate_mission_geometry": self.validate_mission_geometry,
             "sanitize_mission_economy": self.sanitize_mission_economy,
             "normalize_aircraft_lifetimes": self.normalize_aircraft_lifetimes,
             "repair_nominal_values": self.repair_nominal_values,
@@ -56,7 +61,6 @@ class DeploymentOptions:
             "apply_spawn_loadout": self.apply_spawn_loadout,
             "apply_mod_settings_overrides": self.apply_mod_settings_overrides,
             "backup_storage_before_start": self.backup_storage_before_start,
-            "clear_ce_storage_on_start": self.clear_ce_storage_on_start,
             "validate_against_sandbox": self.validate_against_sandbox,
             "require_confirmation_for_xml_changes": self.require_confirmation_for_xml_changes,
         }
@@ -67,6 +71,11 @@ class DeploymentOptions:
             return cls()
         return cls(
             deploy_mission_folder=data.get("deploy_mission_folder", False),
+            merge_blank_mission=data.get("merge_blank_mission", False),
+            require_mission_source_for_custom_maps=data.get(
+                "require_mission_source_for_custom_maps", True
+            ),
+            validate_mission_geometry=data.get("validate_mission_geometry", True),
             sanitize_mission_economy=data.get("sanitize_mission_economy", False),
             normalize_aircraft_lifetimes=data.get("normalize_aircraft_lifetimes", False),
             repair_nominal_values=data.get("repair_nominal_values", False),
@@ -74,7 +83,6 @@ class DeploymentOptions:
             apply_spawn_loadout=data.get("apply_spawn_loadout", False),
             apply_mod_settings_overrides=data.get("apply_mod_settings_overrides", False),
             backup_storage_before_start=data.get("backup_storage_before_start", True),
-            clear_ce_storage_on_start=data.get("clear_ce_storage_on_start", True),
             validate_against_sandbox=data.get("validate_against_sandbox", True),
             require_confirmation_for_xml_changes=data.get(
                 "require_confirmation_for_xml_changes", True
@@ -93,6 +101,180 @@ class DeploymentOptions:
                 self.apply_mod_settings_overrides,
             )
         )
+
+
+@dataclass
+class InstanceServerConfig:
+    """Per-instance overrides for serverDZ.cfg values.
+
+    ``None`` means "inherit from the global Server Config (Core tab)".
+    Any non-None value overrides the global default when generating the
+    instance's serverDZ.cfg file.
+    """
+
+    hostname: Optional[str] = None
+    max_players: Optional[int] = None
+    password: Optional[str] = None
+    password_admin: Optional[str] = None
+    description: Optional[str] = None
+    enable_whitelist: Optional[str] = None
+    verify_signatures: Optional[str] = None
+    force_same_build: Optional[str] = None
+    disable_von: Optional[str] = None
+    von_codec_quality: Optional[int] = None
+    disable_3rd_person: Optional[str] = None
+    disable_crosshair: Optional[str] = None
+    disable_personal_light: Optional[str] = None
+    lighting_config: Optional[str] = None
+    server_time: Optional[str] = None
+    server_time_acceleration: Optional[float] = None
+    server_night_time_acceleration: Optional[float] = None
+    server_time_persistent: Optional[str] = None
+    guaranteed_updates: Optional[int] = None
+    login_queue_concurrent_players: Optional[int] = None
+    login_queue_max_players: Optional[int] = None
+    storage_auto_fix: Optional[str] = None
+    shard_id: Optional[str] = None
+    admin_logs: Optional[str] = None
+    network_logs: Optional[str] = None
+    log_memory: Optional[str] = None
+    memory_limit: Optional[str] = None
+    thread_count: Optional[str] = None
+    update_settings: Optional[str] = None
+    game_mode: Optional[str] = None
+    map_size: Optional[int] = None
+    port: Optional[int] = None
+    query_port: Optional[int] = None
+    instance_id: Optional[int] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serialize to a dict, omitting None values."""
+        return {
+            key: value
+            for key, value in {
+                "hostname": self.hostname,
+                "max_players": self.max_players,
+                "password": self.password,
+                "password_admin": self.password_admin,
+                "description": self.description,
+                "enable_whitelist": self.enable_whitelist,
+                "verify_signatures": self.verify_signatures,
+                "force_same_build": self.force_same_build,
+                "disable_von": self.disable_von,
+                "von_codec_quality": self.von_codec_quality,
+                "disable_3rd_person": self.disable_3rd_person,
+                "disable_crosshair": self.disable_crosshair,
+                "disable_personal_light": self.disable_personal_light,
+                "lighting_config": self.lighting_config,
+                "server_time": self.server_time,
+                "server_time_acceleration": self.server_time_acceleration,
+                "server_night_time_acceleration": self.server_night_time_acceleration,
+                "server_time_persistent": self.server_time_persistent,
+                "guaranteed_updates": self.guaranteed_updates,
+                "login_queue_concurrent_players": self.login_queue_concurrent_players,
+                "login_queue_max_players": self.login_queue_max_players,
+                "storage_auto_fix": self.storage_auto_fix,
+                "shard_id": self.shard_id,
+                "admin_logs": self.admin_logs,
+                "network_logs": self.network_logs,
+                "log_memory": self.log_memory,
+                "memory_limit": self.memory_limit,
+                "thread_count": self.thread_count,
+                "update_settings": self.update_settings,
+                "game_mode": self.game_mode,
+                "map_size": self.map_size,
+                "port": self.port,
+                "query_port": self.query_port,
+                "instance_id": self.instance_id,
+            }.items()
+            if value is not None
+        }
+
+    @classmethod
+    def from_dict(cls, data: Optional[Dict[str, Any]]) -> "InstanceServerConfig":
+        if data is None:
+            return cls()
+        return cls(
+            hostname=data.get("hostname"),
+            max_players=data.get("max_players"),
+            password=data.get("password"),
+            password_admin=data.get("password_admin"),
+            description=data.get("description"),
+            enable_whitelist=data.get("enable_whitelist"),
+            verify_signatures=data.get("verify_signatures"),
+            force_same_build=data.get("force_same_build"),
+            disable_von=data.get("disable_von"),
+            von_codec_quality=data.get("von_codec_quality"),
+            disable_3rd_person=data.get("disable_3rd_person"),
+            disable_crosshair=data.get("disable_crosshair"),
+            disable_personal_light=data.get("disable_personal_light"),
+            lighting_config=data.get("lighting_config"),
+            server_time=data.get("server_time"),
+            server_time_acceleration=data.get("server_time_acceleration"),
+            server_night_time_acceleration=data.get("server_night_time_acceleration"),
+            server_time_persistent=data.get("server_time_persistent"),
+            guaranteed_updates=data.get("guaranteed_updates"),
+            login_queue_concurrent_players=data.get("login_queue_concurrent_players"),
+            login_queue_max_players=data.get("login_queue_max_players"),
+            storage_auto_fix=data.get("storage_auto_fix"),
+            shard_id=data.get("shard_id"),
+            admin_logs=data.get("admin_logs"),
+            network_logs=data.get("network_logs"),
+            log_memory=data.get("log_memory"),
+            memory_limit=data.get("memory_limit"),
+            thread_count=data.get("thread_count"),
+            update_settings=data.get("update_settings"),
+            game_mode=data.get("game_mode"),
+            map_size=data.get("map_size"),
+            port=data.get("port"),
+            query_port=data.get("query_port"),
+            instance_id=data.get("instance_id"),
+        )
+
+    def apply_overrides(self, base_config: Dict[str, Any]) -> Dict[str, Any]:
+        """Return a copy of *base_config* with non-None overrides applied."""
+        merged = dict(base_config)
+        mapping = {
+            "hostname": "name",
+            "max_players": "max_players",
+            "password": "password",
+            "password_admin": "password_admin",
+            "description": "description",
+            "enable_whitelist": "enable_whitelist",
+            "verify_signatures": "verify_signatures",
+            "force_same_build": "force_same_build",
+            "disable_von": "disable_von",
+            "von_codec_quality": "von_codec_quality",
+            "disable_3rd_person": "disable_3rd_person",
+            "disable_crosshair": "disable_crosshair",
+            "disable_personal_light": "disable_personal_light",
+            "lighting_config": "lighting_config",
+            "server_time": "server_time",
+            "server_time_acceleration": "server_time_acceleration",
+            "server_night_time_acceleration": "server_night_time_acceleration",
+            "server_time_persistent": "server_time_persistent",
+            "guaranteed_updates": "guaranteed_updates",
+            "login_queue_concurrent_players": "login_queue_concurrent_players",
+            "login_queue_max_players": "login_queue_max_players",
+            "storage_auto_fix": "storage_auto_fix",
+            "shard_id": "shard_id",
+            "admin_logs": "admin_logs",
+            "network_logs": "network_logs",
+            "log_memory": "log_memory",
+            "memory_limit": "memory_limit",
+            "thread_count": "thread_count",
+            "update_settings": "update_settings",
+            "game_mode": "game_mode",
+            "map_size": "map_size",
+            "port": "port",
+            "query_port": "query_port",
+            "instance_id": "instance_id",
+        }
+        for our_key, base_key in mapping.items():
+            value = getattr(self, our_key)
+            if value is not None:
+                merged[base_key] = value
+        return merged
 
 
 @dataclass
@@ -223,6 +405,7 @@ class PerInstanceConfigManager:
         self.spawn_loadout_path = self.config_dir / "spawn_loadout.json"
         self.mod_settings_path = self.config_dir / "mod_settings_overrides.json"
         self.deployment_options_path = self.config_dir / "deployment_options.json"
+        self.server_config_path = self.config_dir / "server_config.json"
 
     def _ensure_dir(self) -> None:
         self.config_dir.mkdir(parents=True, exist_ok=True)
@@ -261,6 +444,24 @@ class PerInstanceConfigManager:
         self._ensure_dir()
         self.deployment_options_path.write_text(
             json.dumps(options.to_dict(), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    def load_server_config(self) -> InstanceServerConfig:
+        """Load per-instance serverDZ.cfg overrides, or an empty config."""
+        if not self.server_config_path.exists():
+            return InstanceServerConfig()
+        try:
+            data = json.loads(self.server_config_path.read_text(encoding="utf-8"))
+            return InstanceServerConfig.from_dict(data)
+        except (json.JSONDecodeError, OSError):
+            return InstanceServerConfig()
+
+    def save_server_config(self, config: InstanceServerConfig) -> None:
+        """Persist per-instance serverDZ.cfg overrides."""
+        self._ensure_dir()
+        self.server_config_path.write_text(
+            json.dumps(config.to_dict(), indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
 

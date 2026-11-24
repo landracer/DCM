@@ -226,6 +226,7 @@ DayzConfigMaster/
 - **Per-Instance Config & Backups** — instance-specific overrides plus storage/players.db backup and restore.
 - **Mod Presets** — save, load, and apply named ordered mod lists per instance.
 - **Aircraft/Helicopter Lifetime** — automatically raise low `types.xml` lifetimes so admin-placed aircraft do not despawn.
+- **Core Profiles** — save, load, import, and export the complete Server Config > Core page state, including global defaults and per-instance overrides. See [wiki/06-configuration/core-profiles.md](wiki/06-configuration/core-profiles.md).
 
 See [CHANGELOG.md](CHANGELOG.md) for the full list.
 
