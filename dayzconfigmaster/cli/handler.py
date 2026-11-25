@@ -986,10 +986,15 @@ class CLIHandler:
 
         elif action == 'clean':
             if args.all:
-                import shutil
                 build_dir = self.projects_root / "build"
                 if build_dir.exists():
-                    shutil.rmtree(build_dir)
+                    from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+                    safe_rmtree(
+                        build_dir,
+                        self.projects_root,
+                        label="cli build clean",
+                    )
                 print("Cleaned all builds")
             return True
 

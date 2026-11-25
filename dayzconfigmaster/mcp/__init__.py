@@ -8,6 +8,12 @@
 Model Context Protocol server package.
 
 Provides JSON-RPC interface for AI agent automation.
+
+.. warning::
+   EXPERIMENTAL. This package is not wired into the GUI or CLI and its
+   transports have not had a security review. The Unix socket transport is
+   owner-only (0600). Expect breaking changes or removal (see audit plan
+   item 3.6).
 """
 
 from .server import MCPServer, create_server, MCPRestHandler

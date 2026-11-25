@@ -158,7 +158,13 @@ class InstanceStorageBackupManager:
 
         try:
             if target_storage_path.exists():
-                shutil.rmtree(target_storage_path)
+                from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+                safe_rmtree(
+                    target_storage_path,
+                    target_storage_path.parent,
+                    label="storage restore target",
+                )
             shutil.copytree(str(backup_path), str(target_storage_path), symlinks=True)
             return True, f"restored {backup_path.name} to {target_storage_path}"
         except Exception as exc:
@@ -175,7 +181,9 @@ class InstanceStorageBackupManager:
             return False, "refusing to delete backup outside the backup directory"
 
         try:
-            shutil.rmtree(backup_path)
+            from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+            safe_rmtree(backup_path, self.backup_dir, label="backup delete")
             return True, f"deleted {backup_path.name}"
         except Exception as exc:
             return False, f"delete failed: {exc}"
@@ -192,7 +200,9 @@ class InstanceStorageBackupManager:
             if not safety_ok:
                 return False, f"failed to create safety backup before fresh start: {safety_msg}"
             try:
-                shutil.rmtree(storage_path)
+                from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+                safe_rmtree(storage_path, storage_path.parent, label="fresh-start storage")
             except Exception as exc:
                 return False, f"failed to remove old storage: {exc}"
 

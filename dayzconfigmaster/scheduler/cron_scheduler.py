@@ -550,12 +550,17 @@ class BackupManager:
         for backup_path in self.backup_dir.iterdir():
             if backup_path.is_dir():
                 try:
-                    # Check modification time
-                    mtime = datetime.fromtimestamp(backup_path.stat().st_mtime)
-                    
-                    if mtime < cutoff_date:
-                        import shutil
-                        shutil.rmtree(backup_path)
+                    # Age keys off the backup name timestamp when present;
+                    # mtimes lie after restores/rsyncs.
+                    from dayzconfigmaster.utils.safe_fs import (
+                        backup_age_reference,
+                        safe_rmtree,
+                    )
+
+                    age = backup_age_reference(backup_path)
+
+                    if age < cutoff_date:
+                        safe_rmtree(backup_path, self.backup_dir, label="backup purge")
                         print(f"Removed old backup: {backup_path.name}")
                         
                 except Exception as e:
@@ -597,25 +602,20 @@ class BackupManager:
         Returns:
             Tuple of (success, message)
         """
+        from dayzconfigmaster.utils.safe_fs import UnsafePathError, safe_restore
+
         backup_path = self.backup_dir / backup_name
-        
-        if not backup_path.exists():
-            return False, f"Backup not found: {backup_name}"
-        
-        dayz_server = self.projects_root / "DayZServer"
-        
+
         try:
-            import shutil
-            
-            # Remove current installation (backup first?)
-            if dayz_server.exists():
-                shutil.rmtree(dayz_server)
-            
-            # Restore from backup
-            shutil.copytree(str(backup_path), str(dayz_server))
-            
-            return True, f"Restored from backup: {backup_name}"
-            
+            # Guard first: backup must be a real directory inside backup_dir.
+            # Only after the guard passes do we touch the live install.
+            safe_restore(
+                backup_path,
+                self.projects_root / "DayZServer",
+                self.backup_dir,
+            )
+        except UnsafePathError as exc:
+            return False, f"Restore refused (safety guard): {exc}"
         except Exception as e:
             return False, f"Restore failed: {e}"
 

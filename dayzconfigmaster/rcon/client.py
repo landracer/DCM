@@ -41,15 +41,26 @@ class RConClient:
     SERVER_RESPONSE_VALUE = 3
 
     def __init__(self, host: str = "localhost", port: int = 2306,
-                 password: str = "rcon"):
+                 password: Optional[str] = None):
         """
         Initialize the RCon client.
 
         Args:
             host: Server hostname or IP
             port: RCon port (default 2306)
-            password: RCon password
+            password: RCon password. Must be provided explicitly (from
+                serverDZ.cfg's RConPassword or user input); there is no
+                silent default anymore — silently trying the literal "rcon"
+                just produced confusing auth failures.
+
+        Raises:
+            RConError: when no password is configured.
         """
+        if not password:
+            raise RConError(
+                "RConPassword not set: provide the password from serverDZ.cfg "
+                "or the RCon settings. No default password is attempted."
+            )
         self.host = host
         self.port = port
         self.password = password
@@ -343,14 +354,14 @@ class RConClient:
 
 
 def test_rcon_connection(host: str = "localhost", port: int = 2306,
-                         password: str = "rcon") -> tuple:
+                         password: Optional[str] = None) -> tuple:
     """
     Test RCon connection.
     
     Args:
         host: Server hostname or IP
         port: RCon port
-        password: RCon password
+        password: RCon password (required; no default is attempted)
         
     Returns:
         Tuple of (success, message)

@@ -572,8 +572,15 @@ class MCPNamedPipeTransport(MCPTransport):
 class MCPUnixSocketTransport(MCPTransport):
     """
     Unix domain socket transport for MCP.
-    
+
     Uses Unix domain sockets for IPC on Linux/macOS.
+
+    .. warning::
+       MCP support is **experimental** and not wired into the GUI or CLI.
+       The socket is created ``0600`` (owner-only) and lives in a world-writable
+       temp directory by default, so restrictive permissions are mandatory:
+       any local user able to reach the socket could read configs and drive
+       server processes.
     """
     
     def __init__(self, socket_path: Optional[str] = None):
@@ -584,6 +591,11 @@ class MCPUnixSocketTransport(MCPTransport):
         self.running = False
         self.thread = None
         self.handler = None
+        logging.getLogger(__name__).warning(
+            "MCP UnixSocketTransport created at %s - EXPERIMENTAL: socket is "
+            "owner-only (0600); do not expose it or loosen permissions.",
+            self.socket_path,
+        )
     
     def start(self, handler: callable) -> None:
         """
@@ -608,6 +620,8 @@ class MCPUnixSocketTransport(MCPTransport):
             
             try:
                 self.server_socket.bind(self.socket_path)
+                # Owner-only: the socket can read configs and drive processes.
+                os.chmod(self.socket_path, 0o600)
                 self.server_socket.listen(5)
                 
                 while self.running:

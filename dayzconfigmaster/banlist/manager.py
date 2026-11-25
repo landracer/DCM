@@ -225,11 +225,14 @@ class BanListManager:
         # Also kick player if they're currently online (if RCon available)
         try:
             from ..rcon import RConClient
-            
+
+            rcon_password = self._get_rcon_password()
+            if not rcon_password:
+                raise RuntimeError("RConPassword not configured; skipping kick")
             rcon = RConClient(
                 host="localhost",
                 port=self._get_rcon_port(),
-                password=self._get_rcon_password()
+                password=rcon_password
             )
             
             if name:  # Try to kick using name if known
@@ -291,22 +294,24 @@ class BanListManager:
         except Exception:
             return 2306
     
-    def _get_rcon_password(self) -> str:
-        """Try to get RCon password from serverDZ.cfg."""
+    def _get_rcon_password(self) -> Optional[str]:
+        """Read the RCon password from serverDZ.cfg.
+
+        Returns None when no RConPassword is configured; callers must treat
+        that as "RCon unavailable" rather than trying a default password.
+        """
         try:
             with open(self.config_path, 'r') as f:
                 content = f.read()
             
             import re
             match = re.search(r'RConPassword\s*=\s*"([^"]+)"', content, re.IGNORECASE)
-            if match:
+            if match and match.group(1).strip():
                 return match.group(1)
-            
-            # Default password
-            return "rcon"
+            return None
             
         except Exception:
-            return "rcon"
+            return None
 
 
 def create_default_banlist_config() -> dict:

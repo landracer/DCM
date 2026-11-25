@@ -70,8 +70,15 @@ class StorageBackupManager:
                 continue
             if mtime < cutoff:
                 try:
-                    shutil.rmtree(entry)
-                    purged.append(entry)
+                    from dayzconfigmaster.utils.safe_fs import (
+                        backup_age_reference,
+                        safe_rmtree,
+                    )
+
+                    # Name timestamp wins over mtime when the name has one.
+                    if backup_age_reference(entry) < cutoff:
+                        safe_rmtree(entry, self.backup_root, label="storage backup purge")
+                        purged.append(entry)
                 except OSError:
                     pass
         return purged

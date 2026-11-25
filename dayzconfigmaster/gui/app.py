@@ -4321,7 +4321,9 @@ Trader2 {
                             for f in path.rglob('*')
                             if f.is_file()
                         )
-                        shutil.rmtree(path)
+                        from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+                        safe_rmtree(path, workshop_dir, label="workshop item delete")
                         deleted.append(ws_id)
                         freed += size
                     except Exception as exc:
@@ -7906,7 +7908,9 @@ Requirements:
                 if mod_link.is_symlink():
                     mod_link.unlink()
                 elif mod_link.is_dir():
-                    shutil.rmtree(mod_link)
+                    from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+                    safe_rmtree(mod_link, instance_root, label="mod wrapper replace")
 
             _create_mod_wrapper(instance_root, link_name, mod_source)
             _copy_bikeys(mod_link, keys_dir)
@@ -7920,7 +7924,9 @@ Requirements:
                         if item.is_symlink():
                             item.unlink()
                         elif item.is_dir():
-                            shutil.rmtree(item)
+                            from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+                            safe_rmtree(item, instance_root, label="stale mod wrapper removal")
                     except OSError:
                         pass
 
@@ -8099,7 +8105,9 @@ Requirements:
         if target_link.exists() and target_link.is_dir() and not target_link.is_symlink():
             if force_fresh:
                 try:
-                    shutil.rmtree(target_link)
+                    from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+                    safe_rmtree(target_link, target_link.parent, label="mission force-fresh")
                 except Exception as exc:
                     return f"Could not remove existing mission folder {target_link}: {exc}", ""
             else:
@@ -10330,7 +10338,20 @@ Note: DayZ on Linux does not expose a reliable RCon port, so this tab reads and 
             except ValueError:
                 port = 2306
             password = self.rcon_password_var.get() or ""
-            client = RConClient(host=host, port=port, password=password)
+            if not password:
+                # No silent default: the server's RConPassword must be set in
+                # the RCon panel (or serverDZ.cfg) before connecting.
+                messagebox.showwarning(
+                    "RCon Password Not Set",
+                    "Enter the server's RConPassword (Server Control > RCon) "
+                    "before using RCon features.",
+                )
+                return None
+            try:
+                client = RConClient(host=host, port=port, password=password)
+            except Exception as exc:
+                messagebox.showerror("RCon", str(exc))
+                return None
             self._rcon_clients[instance_id] = client
         return client
 
@@ -10791,7 +10812,12 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
                     
                     if folder_path and Path(folder_path).exists():
                         try:
-                            shutil.rmtree(folder_path)
+                            from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+                            workshop_root = self._get_workshop_directory() or ""
+                            if not workshop_root:
+                                raise RuntimeError("workshop directory unknown; refusing delete")
+                            safe_rmtree(folder_path, workshop_root, label="workshop cleanup")
                             deleted_count += 1
                             print(f"Deleted: {folder_path}")
                         except Exception as e:
@@ -10967,15 +10993,53 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
         
         ttk.Label(title_frame, text="Current Settings - Compare with Backup at:", font=("Arial", 9, "bold")).pack(anchor=tk.W, pady=(0, 5))
         
-        backup_path = "/home/sysadmin/Documents/git/DayzConfigMaster copy"
-        ttk.Label(title_frame, text=backup_path, foreground="blue", cursor="hand2", 
+        # Backup-comparison folder: a user preference, never a hardcoded
+        # machine-specific path. Falls back to the sibling "<repo> copy"
+        # convention only when no preference is stored.
+        def _pref_backup_path_get() -> str:
+            try:
+                from dayzconfigmaster.config.dzl_config import DzlConfig
+
+                return str(DzlConfig(self._get_projects_root()).get("backup_comparison_path", "") or "")
+            except Exception:
+                return ""
+
+        def _pref_backup_path_set(value: str) -> None:
+            from dayzconfigmaster.config.dzl_config import DzlConfig
+
+            DzlConfig(self._get_projects_root()).set("backup_comparison_path", value)
+
+        backup_path = _pref_backup_path_get()
+        if not backup_path:
+            try:
+                backup_path = str(Path(__file__).resolve().parents[2] / "DayzConfigMaster copy")
+            except Exception:
+                backup_path = str(Path.home())
+        ttk.Label(title_frame, text=backup_path, foreground="blue", cursor="hand2",
                  font=("Arial", 9, "underline")).pack(anchor=tk.W)
-        
+
+        # Let the user point this at any folder and remember it.
+        backup_path_entry = ttk.Entry(title_frame, width=70)
+        backup_path_entry.insert(0, backup_path)
+        backup_path_entry.pack(anchor=tk.W, pady=(2, 0))
+
+        def save_backup_path():
+            nonlocal backup_path
+            backup_path = backup_path_entry.get().strip() or backup_path
+            try:
+                _pref_backup_path_set(backup_path)
+                messagebox.showinfo("Saved", "Backup comparison path saved.")
+            except Exception as exc:
+                messagebox.showerror("Save Failed", f"Could not save preference: {exc}")
+
+        ttk.Button(title_frame, text="Save Backup Path", command=save_backup_path).pack(anchor=tk.W, pady=(2, 0))
+
         # Open backup folder button
         def open_backup_folder():
-            import os
-            if Path(backup_path).exists():
-                os.system(f'xdg-open "{backup_path}"')
+            import subprocess
+
+            if Path(backup_path).is_dir():
+                subprocess.Popen(["xdg-open", backup_path])
             else:
                 messagebox.showwarning("Folder Not Found", f"Backup folder not found at:\n{backup_path}")
         

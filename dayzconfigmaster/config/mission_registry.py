@@ -230,7 +230,9 @@ def merge_blank_mission(
         if not src.exists():
             continue
         if dst.is_dir():
-            shutil.rmtree(dst)
+            from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+            safe_rmtree(dst, active_mission, label="merge geometry target")
         shutil.copy2(src, dst)
         messages.append(f"Merged {fname}")
         merged_count += 1
@@ -270,7 +272,13 @@ def deploy_blank_mission_fresh(
     if active_mission.exists():
         shutil.copytree(active_mission, backup_dir)
         messages.append(f"Backed up old mission to {backup_dir}")
-        shutil.rmtree(active_mission)
+        from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+        safe_rmtree(
+            active_mission,
+            active_mission.parent,
+            label="mission wipe target",
+        )
 
     shutil.copytree(source_path, active_mission, symlinks=True)
     messages.append(f"Deployed fresh mission from {source_path}")

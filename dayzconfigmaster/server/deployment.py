@@ -456,7 +456,9 @@ def _copy_base_server(
         dest = instance_dir / item.name
         if dest.exists() or dest.is_symlink():
             if dest.is_dir() and not dest.is_symlink():
-                shutil.rmtree(dest)
+                from dayzconfigmaster.utils.safe_fs import safe_rmtree
+
+                safe_rmtree(dest, instance_dir, label="base copy target")
             else:
                 dest.unlink()
         if item.is_dir():
