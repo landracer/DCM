@@ -43,6 +43,86 @@ def _deny_confirm(_title: str, _body: str) -> bool:
 
 
 @dataclass
+class InstanceCurrency:
+    """Version-currency snapshot for one instance (audit 0.2.8)."""
+
+    instance_id: object
+    root: str
+    quick_skip_eligible: bool = False
+    drifted_items: int = 0
+    drift_codes: List[str] = field(default_factory=list)
+    missing_keys: int = -1  # -1 = not evaluated (no mod list)
+    up_to_date: bool = False
+
+    def label(self) -> str:
+        if self.up_to_date:
+            status = "up-to-date"
+        else:
+            codes = ", ".join(self.drift_codes) if self.drift_codes else "drift"
+            status = f"DRIFT ({self.drifted_items}: {codes})"
+        keys = "" if self.missing_keys < 0 else f" | missing keys: {self.missing_keys}"
+        skip = "quick-skip eligible" if self.quick_skip_eligible else "full deploy next start"
+        return (
+            f"Instance {self.instance_id}: {status} "
+            f"({self.drifted_items} drifted){keys} | {skip}"
+            if not self.up_to_date
+            else f"Instance {self.instance_id}: {status}{keys} | {skip}"
+        )
+
+
+def compute_instance_currency(
+    instance_root: Path,
+    base_dir: Path,
+    mods_str: str = "",
+) -> InstanceCurrency:
+    """Headless version-currency snapshot for one instance.
+
+    Combines drift report + quick-skip eligibility + bikey sync into one
+    cheap read-only check that both the GUI banner and the CLI can render.
+    """
+    from dayzconfigmaster.server.drift_check import check_instance_drift
+    from dayzconfigmaster.server.port_key_check import missing_mod_keys
+
+    instance_root = Path(instance_root)
+    base_dir = Path(base_dir)
+    instance_id = instance_root.name
+    snapshot = InstanceCurrency(instance_id=instance_id, root=str(instance_root))
+    if not instance_root.is_dir() or not base_dir.is_dir():
+        snapshot.drift_codes = ["MISSING_DIR"]
+        return snapshot
+
+    report = check_instance_drift(instance_root, base_dir)
+    snapshot.drifted_items = len(report.findings)
+    snapshot.drift_codes = sorted({f.fix_id for f in report.findings})
+    snapshot.up_to_date = not report.findings
+
+    try:
+        from dayzconfigmaster.config.deployment_manifest import (
+            DeploymentManifestManager,
+            compute_quick_skip_status,
+        )
+
+        mgr = DeploymentManifestManager(instance_root)
+        manifest = mgr.load()
+        if manifest is not None:
+            can_skip, _reason = compute_quick_skip_status(instance_root, manifest)
+            snapshot.quick_skip_eligible = bool(can_skip)
+    except Exception:
+        pass
+
+    if mods_str.strip():
+        try:
+            mod_paths = [m for m in mods_str.split(";") if m.strip()]
+            keys = missing_mod_keys(instance_root, mod_paths)
+            snapshot.missing_keys = len(keys)
+        except Exception:
+            pass
+
+    return snapshot
+
+
+
+@dataclass
 class DeploymentSteps:
     """Bound per-step helpers supplied by the GUI adapter.
 

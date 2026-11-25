@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import socket
+import threading
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
@@ -6027,6 +6028,33 @@ Requirements:
 
         path_frame.columnconfigure(1, weight=1)
 
+        # --- Version currency banner (audit 0.2.8 / 5.4) -------------------
+        # Base server version + update availability + per-instance drift, so
+        # the whole "stale runtime" failure class is visible at a glance.
+        currency_frame = ttk.LabelFrame(
+            server_control_frame.frame, text="Version Currency", padding=5
+        )
+        currency_frame.pack(fill=tk.X, padx=10, pady=5)
+        currency_head = ttk.Frame(currency_frame)
+        currency_head.pack(fill=tk.X)
+        self.version_currency_var = tk.StringVar(value="Not checked yet")
+        ttk.Label(
+            currency_head, textvariable=self.version_currency_var, wraplength=900,
+            justify=tk.LEFT,
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(
+            currency_head, text="Check", command=self._refresh_version_currency
+        ).pack(side=tk.RIGHT, padx=5)
+        self.version_currency_detail = tk.Text(
+            currency_frame, height=4, wrap=tk.WORD, state=tk.DISABLED,
+            font=("Arial", 8),
+        )
+        self.version_currency_detail.pack(fill=tk.X, pady=(3, 0))
+        # Initial check shortly after startup (non-blocking).
+        self.root.after(1500, self._refresh_version_currency)
+        # ---------------------------------------------------------------------
+
+
         # Shared status indicator
         status_frame = ttk.LabelFrame(server_control_frame.frame, text="Server Status", padding=5)
         status_frame.pack(fill=tk.X, padx=10, pady=5)
@@ -11324,6 +11352,127 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
             except (KeyError, ValueError, AttributeError):
                 continue
         return None
+
+    def _refresh_version_currency(self) -> None:
+        """Recompute the Version Currency banner on a worker thread.
+
+        Header: base install version/fingerprint + Steam update availability
+        (best-effort probe; honest 'unknown' when no API key). Detail pane:
+        one line per instance — drift items, missing keys, quick-skip
+        eligibility (audit 0.2.8 / 5.4).
+        """
+        detail = getattr(self, "version_currency_detail", None)
+        if detail is None:
+            return
+        self.version_currency_var.set("Checking version currency…")
+
+        dayz_path = self.dayz_path_var.get().strip()
+        instances = []
+        for instance in self._get_instance_dicts():
+            try:
+                inst_id = instance["id"].get()
+            except Exception:
+                continue
+            root = self._resolve_instance_root(instance)
+            mods_str = self._get_instance_mods(instance)
+            instances.append((inst_id, root, mods_str))
+
+        def _work() -> None:
+            head_lines: List[str] = []
+            detail_lines: List[str] = []
+            base = Path(dayz_path) if dayz_path else None
+            if base is None or not base.is_dir():
+                head_lines.append(
+                    "DayZ Server Path not set/missing — set it above to enable "
+                    "version-currency checks."
+                )
+            else:
+                try:
+                    from dayzconfigmaster.server.version_fingerprint import (
+                        compute_base_fingerprint,
+                        latest_rpt_version,
+                    )
+
+                    version = latest_rpt_version(base / "profiles") or ""
+                    fp = compute_base_fingerprint(base, version=version)
+                    head_lines.append(
+                        f"Base: {fp.version or 'version unknown'} | "
+                        f"maps: {', '.join(fp.stock_maps) or 'none'}"
+                    )
+                except Exception as exc:
+                    head_lines.append(f"Base fingerprint failed: {exc}")
+                try:
+                    from dayzconfigmaster.config.cfg_drift import check_cfg_field_drift
+
+                    drift = check_cfg_field_drift(base)
+                    if drift.has_drift:
+                        head_lines.append(
+                            f"⚠ {', '.join(drift.unknown_keys)} — new stock "
+                            "cfg field(s) unsupported by the generator"
+                        )
+                except Exception:
+                    pass
+                try:
+                    from dayzconfigmaster.server.base_update import check_base_update
+                    from dayzconfigmaster.config.dzl_config import DzlConfig
+
+                    api_key = ""
+                    try:
+                        api_key = str(
+                            DzlConfig(str(self._get_projects_root())).get(
+                                "steam_api_key", ""
+                            )
+                            or ""
+                        )
+                    except Exception:
+                        api_key = ""
+                    status = check_base_update(base, steam_api_key=api_key)
+                    if status.probe_ok and status.update_available:
+                        head_lines.append(
+                            f"⚠ NEW SERVER VERSION AVAILABLE: local "
+                            f"{status.local_buildid} → remote "
+                            f"{status.remote_buildid}. Run 'update-server' in "
+                            "the CLI (dzl update update-server), then refresh "
+                            "instances."
+                        )
+                    elif status.probe_ok:
+                        head_lines.append(
+                            f"Steam build up to date ({status.local_buildid})"
+                        )
+                    else:
+                        head_lines.append("Steam update probe: unavailable")
+                except Exception:
+                    head_lines.append("Steam update probe: unavailable")
+
+            from dayzconfigmaster.server.deployment_pipeline import (
+                compute_instance_currency,
+            )
+
+            for inst_id, root, mods_str in instances:
+                if root is None:
+                    detail_lines.append(
+                        f"Instance {inst_id}: root folder not set — configure it"
+                    )
+                    continue
+                try:
+                    snap = compute_instance_currency(root, base or Path("."), mods_str)
+                    detail_lines.append(snap.label())
+                except Exception as exc:
+                    detail_lines.append(f"Instance {inst_id}: check failed: {exc}")
+
+            def _apply() -> None:
+                self.version_currency_var.set(" | ".join(head_lines))
+                detail.configure(state=tk.NORMAL)
+                detail.delete("1.0", tk.END)
+                detail.insert(tk.END, "\n".join(detail_lines) or "No instances configured.")
+                detail.configure(state=tk.DISABLED)
+
+            try:
+                self.root.after(0, _apply)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_work, daemon=True).start()
 
     def _instance_root_for_id(self, instance_id: int):
         """Resolve an instance root folder (live widgets first, disk fallback)."""

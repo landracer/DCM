@@ -438,6 +438,10 @@ class CLIHandler:
         update_server.add_argument('--base-dir', default=None, help='Base DayZServer path (default: config dayz_path)')
         update_server.add_argument('--yes', action='store_true', help='Skip the confirmation prompt')
 
+        # dzl update check-cfg-fields (audit 5.3)
+        update_check_cfg = update_subparsers.add_parser('check-cfg-fields', help='Warn about stock serverDZ.cfg fields the generator does not know (cfg-field drift)')
+        update_check_cfg.add_argument('--base-dir', default=None, help='Base DayZServer path (default: config dayz_path)')
+
         update_check = update_subparsers.add_parser('check', help='Check for updates')
         update_check.add_argument('--json', action='store_true', help='Output as JSON')
 
@@ -1534,6 +1538,17 @@ class CLIHandler:
                 if status.probe_ok and status.update_available:
                     print("Run: dzl update update-server  (instances refresh separately, with confirmation)")
                 return True
+
+            if action == 'check-cfg-fields':
+                from dayzconfigmaster.config.cfg_drift import check_cfg_field_drift
+
+                base_dir = self._resolve_base_server_dir(getattr(args, 'base_dir', '') or '')
+                if base_dir is None or not base_dir.is_dir():
+                    print("Base DayZServer path not configured (set dayz_path or pass --base-dir)")
+                    return False
+                drift = check_cfg_field_drift(base_dir)
+                print(drift.summary())
+                return not drift.has_drift and not drift.error
 
             if action == 'update-server':
                 from dayzconfigmaster.server.base_update import (
