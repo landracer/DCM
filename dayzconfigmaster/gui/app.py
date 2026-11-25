@@ -7332,423 +7332,58 @@ Requirements:
         instance: Dict[str, Any],
         cfg_content: Optional[str] = None,
     ) -> Tuple[Optional[Path], Optional[str], Optional[str], Optional[str]]:
-        """Export config and write it to the instance root folder before starting.
+        """Export config and prepare the instance root before starting.
 
-        Validates that the DayZ server path and instance root are usable, creates
-        any required directories, and writes the config and Effects & Triggers
-        files in-place before the server process starts.
-
-        Deployment steps are controlled by the instance's saved
-        :class:`DeploymentOptions`.  XML-modifying steps default to disabled,
-        and a confirmation dialog is shown when they are enabled.
-
-        Args:
-            instance: Instance variable dict from the UI.
-            cfg_content: Optional pre-generated serverDZ.cfg content. If omitted,
-                the content is built from the multi-instance configuration.
-
-        Returns:
-            (instance_root_path, config_filename, deployed_mods_str, profile_dir) or
-            (None, error_message, None, None).
+        Thin GUI adapter over
+        :func:`dayzconfigmaster.server.deployment_pipeline.run_deployment_pipeline`
+        (audit item 3.1): supplies values read from Tk variables plus the two
+        dialog callbacks, and preserves the historic 4-tuple return contract
+        ``(instance_root, config_filename, deployed_mods_str, profile_dir)``
+        or ``(None, error_message, None, None)``.
         """
-        from dayzconfigmaster.mods.integration import ModIntegrationManager
-        from dayzconfigmaster.config.per_instance_config import (
-            PerInstanceConfigManager,
-            DeploymentOptions,
+        from dayzconfigmaster.server.deployment_pipeline import (
+            DeploymentSteps,
+            run_deployment_pipeline,
         )
 
-        instance_id = int(instance["id"].get() or 1)
-        instance_id_str = instance["id"].get()
-        config_filename = instance["config_file"].get() or f"serverDZ_{instance_id}.cfg"
-        force_redeploy = False
+        def _log(message: str) -> None:
+            self.log_text.insert(tk.END, f"[{self._get_timestamp()}] {message}\n")
+            self.log_text.update_idletasks()
 
-        dayz_path = self.dayz_path_var.get().strip()
-        if not dayz_path:
-            return None, "DayZ Server Path is not set. Configure it in Server Control > General Settings.", None, None
-        if not Path(dayz_path).exists():
-            return None, f"DayZ Server Path does not exist: {dayz_path}", None, None
+        def _confirm(title: str, body: str) -> bool:
+            return messagebox.askyesno(title, body)
 
-        # Use the instance root folder if set, otherwise fall back to DayZ server path.
-        root_folder = instance.get("root_folder", {}).get() or ""
-        root_folder = self._sanitize_instance_root(root_folder, instance_id)
-        instance_root = Path(root_folder) if root_folder else Path(dayz_path)
+        steps = DeploymentSteps(
+            sanitize_instance_root=self._sanitize_instance_root,
+            link_base_server_files=self._link_base_server_files,
+            sanitize_ban_file=self._sanitize_ban_file,
+            build_instance_cfgs=self._build_instance_cfgs_content,
+            resolve_world_name=self._resolve_world_name,
+            backup_storage_before_start=self._backup_instance_storage_before_start,
+            validate_mission_against_sandbox=self._validate_mission_against_sandbox,
+            deploy_mods_and_keys=self._deploy_mods_and_keys,
+            deploy_mission_folder=self._deploy_mission_folder,
+            sanitize_mission_economy_files=self._sanitize_mission_economy_files,
+            normalize_aircraft_lifetimes=self._normalize_aircraft_lifetimes,
+            repair_nominal_values=self._repair_nominal_values_on_deploy,
+            apply_mod_integration=self._apply_mod_integration_to_instance,
+            validate_final_mission_xml=self._validate_final_mission_xml,
+            resolve_mod_source_for_manifest=self._resolve_mod_source_for_manifest,
+        )
 
-        # Validate that we can create/write to the instance root.
-        try:
-            instance_root.mkdir(parents=True, exist_ok=True)
-        except Exception as exc:
-            return None, f"Cannot create instance directory {instance_root}: {exc}", None, None
-        if not os.access(instance_root, os.W_OK):
-            return None, f"Instance directory is not writable: {instance_root}", None, None
+        pipeline_instance = dict(instance)
+        pipeline_instance["mods_str_fn"] = lambda: self._get_instance_mods(instance)
+        pipeline_instance["workshop_dir"] = lambda: self._get_workshop_directory() or ""
 
-        # Ensure the profile directory exists. Default to instance_root/profiles
-        # so DayZ always has an explicit -profiles folder (required by mods such
-        # as ZomBerry and for consistent log/config placement).
-        profile_path = instance.get("profile", {}).get() or "profiles"
-        profile_dir = Path(profile_path)
-        if not profile_dir.is_absolute():
-            profile_dir = instance_root / profile_dir
-        try:
-            profile_dir.mkdir(parents=True, exist_ok=True)
-        except Exception as exc:
-            return None, f"Cannot create profile directory {profile_dir}: {exc}", None, None
-
-        # Symlink required base server files into the instance root so DayZ can
-        # find dayz.gproj, addons/, dta/, etc. when launched from the instance
-        # directory. Skip files that belong to the instance (config, profiles).
-        try:
-            self._link_base_server_files(Path(dayz_path), instance_root, config_filename)
-        except Exception as exc:
-            return None, f"Failed to link base server files into {instance_root}: {exc}", None, None
-
-        # Sanitize and deploy ban.txt / whitelist.txt so the server does not
-        # loop reloading malformed userlists.
-        try:
-            self._sanitize_ban_file(Path(dayz_path) / "ban.txt", instance_root / "ban.txt")
-            self._sanitize_ban_file(Path(dayz_path) / "ban.txt", instance_root / "profiles" / "ban.txt")
-            self._sanitize_ban_file(
-                Path(dayz_path) / "whitelist.txt",
-                instance_root / "whitelist.txt",
-                whitelist=True,
-            )
-            self._sanitize_ban_file(
-                Path(dayz_path) / "whitelist.txt",
-                instance_root / "profiles" / "whitelist.txt",
-                whitelist=True,
-            )
-        except Exception as exc:
-            return None, f"Failed to sanitize ban/whitelist files: {exc}", None, None
-
-        # Build current deployment manifest inputs so we can skip the slow
-        # copy/symlink/integration steps when nothing has changed.
-        mods_str = self._get_instance_mods(instance)
-        map_display_name = instance.get("map", {}).get() or ""
-        workshop_dir = self._get_workshop_directory() or ""
-        mission_source = instance.get("mission_path")
-        mission_source_str = mission_source.get() if mission_source is not None else ""
-        mission_source_path = Path(mission_source_str) if mission_source_str.strip() else None
-
-        if cfg_content is None or not cfg_content:
-            all_configs = self._build_instance_cfgs_content()
-            cfg_content = all_configs.get(config_filename, "")
-        cfg_content = cfg_content or ""
-
-        per_instance_mgr = PerInstanceConfigManager(instance_root)
-        options = per_instance_mgr.load_deployment_options()
-        spawn_loadout = per_instance_mgr.load_spawn_loadout()
-        mod_settings_overrides = per_instance_mgr.load_mod_settings_overrides()
-
-        # Resolve the target mission folder name early so we can perform
-        # custom-map safety checks and later deployment with the same values.
-        world_name = self._resolve_world_name(map_display_name, workshop_dir) or map_display_name
-        if world_name.lower().startswith("dayzoffline.") or world_name.lower().startswith("dayz."):
-            mission_target_name = world_name
-            world_token = world_name.split(".", 1)[1]
-        else:
-            mission_target_name = f"dayzOffline.{world_name}"
-            world_token = world_name
-        active_mission_path = instance_root / "mpmissions" / mission_target_name
-
-        # Custom map mission-source locking. Custom maps must have a blank
-        # mission source configured, and the active mission geometry must
-        # match that source before we allow the server to start.
-        if is_custom_world(world_token, base_server_dir=Path(dayz_path)):
-            source_ok = False
-            source_msgs: List[str] = []
-            if mission_source_path is not None:
-                source_ok, source_msgs = validate_blank_mission_source(mission_source_path)
-                for msg in source_msgs:
-                    self.log_text.insert(
-                        tk.END,
-                        f"[{self._get_timestamp()}] Instance {instance_id} blank source: {msg}\n",
-                    )
-
-            if options.require_mission_source_for_custom_maps and not source_ok:
-                return None, (
-                    f"Instance {instance_id} is configured for custom map "
-                    f"'{map_display_name}' but has no valid blank mission source. "
-                    f"Set Mission Path in the instance editor to the map's blank "
-                    f"mission folder, or disable 'Require blank mission source for "
-                    f"custom maps'."
-                ), None, None
-
-            if (
-                options.validate_mission_geometry
-                and source_ok
-                and active_mission_path.exists()
-            ):
-                geom_ok, geom_msgs = validate_active_mission_geometry(
-                    active_mission_path, mission_source_path
-                )
-                for msg in geom_msgs:
-                    self.log_text.insert(
-                        tk.END,
-                        f"[{self._get_timestamp()}] Instance {instance_id} geometry: {msg}\n",
-                    )
-                if not geom_ok and not options.merge_blank_mission:
-                    return None, (
-                        f"Instance {instance_id} active mission geometry does not "
-                        f"match the blank source for '{map_display_name}'. Enable "
-                        f"'Merge blank mission files into active mission' to repair, "
-                        f"or fix the mission folder manually."
-                    ), None, None
-
-        # Optional safety backup before any changes.
-        if options.backup_storage_before_start:
-            backup_ok, backup_msg, _backup_path = self._backup_instance_storage_before_start(
-                instance_root, instance_id_str
-            )
-            self.log_text.insert(
-                tk.END,
-                f"[{self._get_timestamp()}] Instance {instance_id}: {backup_msg}\n",
-            )
-            if not backup_ok:
-                return None, backup_msg, None, None
-
-        # Optional sandbox validation.  If enabled and the mission XML differs
-        # from factory files, warn but do not block unless XML modifications are
-        # also enabled.
-
-        if options.validate_against_sandbox and mission_target_name:
-            valid, validation_msgs = self._validate_mission_against_sandbox(
-                instance_root, mission_target_name, Path(dayz_path)
-            )
-            for msg in validation_msgs:
-                self.log_text.insert(
-                    tk.END,
-                    f"[{self._get_timestamp()}] Instance {instance_id} sandbox: {msg}\n",
-                )
-            if not valid and options.any_xml_modification_enabled():
-                if not messagebox.askyesno(
-                    "Sandbox Mismatch",
-                    f"Instance {instance_id} mission XML differs from factory files.\n\n"
-                    "XML-modifying steps are enabled. Continuing will overwrite those "
-                    "differences.\n\n"
-                    "A backup of players.db and storage_1/data was already created.\n\n"
-                    "Do you want to continue?",
-                ):
-                    return None, "Aborted by user due to sandbox mismatch.", None, None
-
-        # Require explicit confirmation before any XML-modifying step runs.
-        if options.require_confirmation_for_xml_changes and options.any_xml_modification_enabled():
-            enabled_steps = []
-            if options.sanitize_mission_economy:
-                enabled_steps.append("sanitize mission economy")
-            if options.normalize_aircraft_lifetimes:
-                enabled_steps.append("normalize aircraft lifetimes")
-            if options.repair_nominal_values:
-                enabled_steps.append("repair nominal values")
-            if options.apply_mod_integration:
-                enabled_steps.append("apply mod integration")
-            if options.apply_spawn_loadout:
-                enabled_steps.append("apply spawn loadout")
-            if options.apply_mod_settings_overrides:
-                enabled_steps.append("apply mod settings overrides")
-            if not messagebox.askyesno(
-                "Confirm XML Modifications",
-                f"Instance {instance_id} has the following XML-modifying steps enabled:\n\n"
-                + "\n".join(f"  • {s}" for s in enabled_steps)
-                + "\n\nA backup was already created. Continue?",
-            ):
-                return None, "Aborted by user: XML modifications not confirmed.", None, None
-
-        # Mod integration state affects which XML fragments are merged.
-        mod_integration_state = ModIntegrationManager(instance_root).load_state()
-
-        manifest_mgr = DeploymentManifestManager(instance_root)
-        current_manifest = manifest_mgr.compute(
-            instance=instance,
-            dayz_server_path=Path(dayz_path),
-            instance_root=instance_root,
-            mods_str=mods_str,
-            mission_source_path=mission_source_path,
-            spawn_loadout=spawn_loadout.to_dict(),
-            mod_settings_overrides={k: v.to_dict() for k, v in mod_settings_overrides.items()},
-            mod_integration_state=mod_integration_state,
+        outcome = run_deployment_pipeline(
+            instance=pipeline_instance,
+            dayz_path=self.dayz_path_var.get().strip(),
+            steps=steps,
             cfg_content=cfg_content,
-            resolve_mod_source=self._resolve_mod_source_for_manifest,
+            log=_log,
+            confirm=_confirm,
         )
-
-        can_skip, skip_reason = compute_quick_skip_status(instance_root, current_manifest)
-        if can_skip and not force_redeploy and not options.deploy_mission_folder:
-            self.log_text.insert(
-                tk.END,
-                f"[{self._get_timestamp()}] Instance {instance_id}: deployment manifest matches ({skip_reason}); skipping slow deployment steps.\n",
-            )
-            deployed_mods_str = mods_str
-            mission_target = mission_target_name
-        else:
-            self.log_text.insert(
-                tk.END,
-                f"[{self._get_timestamp()}] Instance {instance_id}: full deployment required ({skip_reason}).\n",
-            )
-            try:
-                deployed_mods_str = self._deploy_mods_and_keys(instance_root, mods_str)
-            except Exception as exc:
-                return None, f"Failed to deploy mods/keys: {exc}", None, None
-
-            try:
-                # Preserve the current mission folder by default.  Only replace
-                # it when the user explicitly enables "Deploy fresh mission
-                # folder".
-                mission_msg, mission_target = self._deploy_mission_folder(
-                    instance_root=instance_root,
-                    dayz_path=Path(dayz_path),
-                    map_display_name=map_display_name,
-                    workshop_dir=workshop_dir,
-                    mission_source_path=mission_source_path,
-                    force_fresh=options.deploy_mission_folder,
-                    require_source_for_custom_maps=options.require_mission_source_for_custom_maps,
-                )
-                self.log_text.insert(
-                    tk.END,
-                    f"[{self._get_timestamp()}] Instance {instance_id} mission: {mission_msg}\n",
-                )
-                if mission_msg.startswith("ERROR"):
-                    return None, mission_msg, None, None
-            except Exception as exc:
-                return None, f"Failed to deploy mission folder: {exc}", None, None
-
-            # Save the manifest only after a successful full deployment.
-            manifest_mgr.save(current_manifest)
-
-        # --- Checkbox-driven maintenance steps (run on every start if enabled) ---
-
-        if (
-            options.merge_blank_mission
-            and mission_source_path is not None
-            and mission_source_path.exists()
-            and is_custom_world(world_token)
-            and mission_target
-        ):
-            active_mission = instance_root / "mpmissions" / mission_target
-            merge_ok, merge_msgs = merge_blank_mission(
-                mission_source_path, active_mission
-            )
-            for msg in merge_msgs:
-                self.log_text.insert(
-                    tk.END,
-                    f"[{self._get_timestamp()}] Instance {instance_id} merge: {msg}\n",
-                )
-            if not merge_ok:
-                return None, f"Failed to merge blank mission: {merge_msgs[-1]}", None, None
-
-        if mission_target:
-            if options.sanitize_mission_economy:
-                sanitize_msg = self._sanitize_mission_economy_files(
-                    instance_root, mission_target
-                )
-                self.log_text.insert(
-                    tk.END,
-                    f"[{self._get_timestamp()}] Instance {instance_id} "
-                    f"economy sanitize: {sanitize_msg}\n",
-                )
-            if options.normalize_aircraft_lifetimes:
-                lifetime_msg = self._normalize_aircraft_lifetimes(
-                    instance_root, mission_target
-                )
-                self.log_text.insert(
-                    tk.END,
-                    f"[{self._get_timestamp()}] Instance {instance_id} "
-                    f"aircraft lifetime: {lifetime_msg}\n",
-                )
-            if options.repair_nominal_values:
-                nominal_msg = self._repair_nominal_values_on_deploy(
-                    instance_root, mission_target
-                )
-                self.log_text.insert(
-                    tk.END,
-                    f"[{self._get_timestamp()}] Instance {instance_id} "
-                    f"nominal repair: {nominal_msg}\n",
-                )
-
-        if options.apply_mod_integration:
-            try:
-                self._apply_mod_integration_to_instance(instance_root)
-            except Exception as exc:
-                return None, f"Failed to apply mod integration: {exc}", None, None
-
-        if options.apply_spawn_loadout or options.apply_mod_settings_overrides:
-            try:
-                mission_dir = ModIntegrationManager(instance_root)._find_mission_dir()
-                workshop_path = Path(workshop_dir) if workshop_dir else None
-
-                if options.apply_spawn_loadout and mission_dir is not None:
-                    self.log_text.insert(
-                        tk.END,
-                        f"[{self._get_timestamp()}] Applying spawn loadout to "
-                        f"{mission_dir.name}...\n",
-                    )
-                    self.log_text.update_idletasks()
-                    ok, messages = per_instance_mgr.apply_spawn_loadout(
-                        mission_dir, workshop_path
-                    )
-                    for msg in messages:
-                        self.log_text.insert(
-                            tk.END,
-                            f"[{self._get_timestamp()}] Spawn loadout: {msg}\n",
-                        )
-                    if not ok:
-                        return None, "One or more spawn loadout entries failed.", None, None
-
-                if options.apply_mod_settings_overrides:
-                    ok, messages = per_instance_mgr.apply_mod_settings_overrides(
-                        instance_root, mission_dir
-                    )
-                    for msg in messages:
-                        self.log_text.insert(
-                            tk.END,
-                            f"[{self._get_timestamp()}] Mod settings: {msg}\n",
-                        )
-                    if not ok:
-                        return None, "One or more mod-settings overrides failed.", None, None
-            except Exception as exc:
-                return None, f"Failed to apply per-instance configuration: {exc}", None, None
-
-        # Generate the config content for this instance.
-        if cfg_content is None or not cfg_content:
-            all_configs = self._build_instance_cfgs_content()
-            cfg_content = all_configs.get(config_filename, "")
-            if not cfg_content:
-                return None, f"Could not generate config content for {config_filename}", None, None
-
-            # Also write Effects & Triggers files for this instance.
-            for filename, content in all_configs.items():
-                if filename == config_filename or not filename.endswith((".xml", ".json")):
-                    continue
-                if f"_{instance_id}" in filename:
-                    try:
-                        (instance_root / filename).write_text(content, encoding="utf-8")
-                    except Exception as exc:
-                        return None, f"Failed to write {instance_root / filename}: {exc}", None, None
-
-        cfg_path = instance_root / config_filename
-        try:
-            cfg_path.write_text(cfg_content, encoding="utf-8")
-        except Exception as exc:
-            return None, f"Failed to write {cfg_path}: {exc}", None, None
-
-        # Final mission XML audit. Parse errors or unexpected roots are logged
-        # and block startup; missing optional files are only warnings.
-        if mission_target_name:
-            final_ok, final_msgs = self._validate_final_mission_xml(
-                instance_root, mission_target_name
-            )
-            for msg in final_msgs:
-                self.log_text.insert(
-                    tk.END,
-                    f"[{self._get_timestamp()}] Instance {instance_id} final validation: {msg}\n",
-                )
-            if not final_ok:
-                return (
-                    None,
-                    f"Instance {instance_id} final mission XML validation failed. "
-                    f"See log for details.",
-                    None,
-                    None,
-                )
-
-        return instance_root, config_filename, deployed_mods_str, profile_dir
+        return outcome.as_tuple()
 
     @staticmethod
     def _sanitize_ban_file(

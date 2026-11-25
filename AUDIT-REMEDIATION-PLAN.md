@@ -87,7 +87,7 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 
 > Golden rule: **extract with tests, behavior unchanged, one extraction per commit.** GUI keeps thin handlers only.
 
-- [ ] **3.1** Extract `_prepare_instance_files` (421 lines) → `server/deployment_pipeline.py` as an orchestrator (inputs: instance config + DeploymentOptions; outputs: result object + log lines). GUI calls it. **Add direct tests for the whole pipeline** (tmp dirs, fake base install). The single most safety-relevant refactor.
+- [x] **3.1** Extracted `_prepare_instance_files` (423 lines) → `server/deployment_pipeline.run_deployment_pipeline` orchestrator (steps injected via `DeploymentSteps`, `log`/`confirm` callbacks; no tkinter import). GUI keeps a 58-line adapter preserving the 4-tuple contract. 9 direct pipeline tests + real-adapter smoke verified end-to-end.
 - [ ] **3.2** Extract launch orchestration (`_start_server_impl`, `_start_multi_instance_servers_impl`, orphan-kill, env isolation, instance-binary naming) → `server/launch_service.py`; test with fake exe.
 - [ ] **3.3** Split `app.py` tab builders into `gui/dayztabs/*` (pattern already exists — extend it). Target: `app.py` < 1,500 lines (window setup, tab host, shared helpers only).
 - [ ] **3.4** Merge mod-integration engines: single `mods/integration/` package; `config/mod_integration.py` classification/heuristics become `mods/integration/classify.py`; keep public import shims for one release, then remove.
@@ -164,3 +164,8 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
   - `tests/test_cli_subprocess.py` (8 tests): real `python -m dayzconfigmaster.cli.handler` subprocesses against tmp projects roots — drift→refresh→drift-clean round-trip on a fake base install (mirrors the live server4 recovery), `update-server` refuses without confirmation, `check-server` reports honest "probe unavailable" without an API key, base-path errors are actionable (no tracebacks).
   - `classify_failure`: new BATTLEYE_INIT_FAILED signature (the v1.30 `BE service`/BEpath failure) and broadened VERSION_MISMATCH needles (`mismatched version`, `version do not match`); regression tests added.
   - Suite: 323 passing; ruff clean; coverage 29.5% (floor 28).
+- **2026-11-25 (Phase 3.1)** — Deployment pipeline extraction:
+  - `dayzconfigmaster/server/deployment_pipeline.py`: the full prepare/start sequence (validation → base linking → ban/whitelist → custom-map locking → backup → sandbox/XML confirmations → manifest quick-skip → mod/mission deploy → maintenance steps → cfg write → final XML audit) now lives outside the GUI. Confirmations default to **deny** for non-interactive callers (fail-safe).
+  - `gui/app.py::_prepare_instance_files` shrank 423 → 58 lines: builds `DeploymentSteps` from bound methods, wires `log`/`confirm` to the Tk log pane and `messagebox`, returns `outcome.as_tuple()` (call sites unchanged).
+  - `tests/test_deployment_pipeline.py`: 9 headless tests (ordering, early-failure paths, deny-confirmation fail-safe, empty-root fallback, cfg failure propagation) — the pipeline was previously only reachable through the GUI.
+  - Adapter smoke run against the live base install path with stub steps: contract verified. Suite: 332 passing; ruff clean; coverage 30.0%.
