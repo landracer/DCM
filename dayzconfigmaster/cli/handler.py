@@ -645,7 +645,7 @@ class CLIHandler:
                 success, message, file_id = uploader.publish(req)
 
                 if success:
-                    print(f"Workshop upload successful!")
+                    print("Workshop upload successful!")
                     print(f"Item ID: {file_id}")
                     print(f"Message: {message}")
                 else:
@@ -1120,7 +1120,7 @@ class CLIHandler:
         elif action == 'list':
             path = self._resolve_ce_file(getattr(args, 'file', None) or getattr(args, 'type', None))
             if not path or not Path(path).exists():
-                print(f"File not found")
+                print("File not found")
                 return False
             
             types = TypesXml.from_file(path)
@@ -1274,7 +1274,7 @@ class CLIHandler:
         elif action == 'show':
             log_path = getattr(args, 'file', None)
             if not log_path:
-                print(f"Log file path required: use -f/--file")
+                print("Log file path required: use -f/--file")
                 return False
             
             p = Path(log_path)

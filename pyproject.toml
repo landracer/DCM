@@ -7,7 +7,7 @@ name = "dayzconfigmaster"
 version = "0.1.0"
 description = "Cross-platform DayZ server & mod configuration master tool"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 dependencies = [
     "requests",
     "GitPython",
@@ -22,3 +22,45 @@ include = ["dayzconfigmaster*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+# Starter ruleset (audit plan 2.2): real bugs first. Style families that
+# would cause mass cosmetic churn are ignored so CI is green from day one;
+# tighten over time.
+select = ["E", "F", "W"]
+ignore = [
+    "E501",  # line length (legacy formatting)
+    "E402",  # module import not at top (lazy GUI imports)
+    "E741",  # ambiguous variable names
+    "F401",  # unused imports (package __init__ re-exports)
+    "F403",  # star imports (legacy)
+    "F841",  # unused local variables (callback pattern)
+    "E712",  # comparison to True/False (tkinter .get() semantics)
+    "E722",  # bare except (legacy safety nets)
+    "E731",  # lambda assignment
+    "W291",  # trailing whitespace (mass cosmetic churn deferred)
+    "W292",  # missing newline at EOF
+    "W293",  # blank line with whitespace
+]
+
+[tool.ruff.lint.per-file-ignores]
+"dayzconfigmaster/discord/*" = ["F821"]  # optional discord extra, guarded import
+"dayzconfigmaster/__init__.py" = ["F401"]
+
+[tool.coverage.run]
+source = ["dayzconfigmaster"]
+
+[tool.coverage.report]
+# Ratchet upward as tests are added (2026-11-24 measured baseline ~24%).
+fail_under = 28
+show_missing = true

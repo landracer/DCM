@@ -271,8 +271,8 @@ class SteamWorkshopAPI:
             # Download with anonymous login and specify the workshop content directory
             cmd_args = [
                 "+login", "anonymous",
-                f"+force_install_dir", str(Path(install_dir).parent),
-                f"+workshop_download_item", "221100", str(item_id),
+                "+force_install_dir", str(Path(install_dir).parent),
+                "+workshop_download_item", "221100", str(item_id),
                 "+quit"
             ]
             

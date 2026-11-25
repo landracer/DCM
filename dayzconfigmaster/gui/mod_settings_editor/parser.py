@@ -522,7 +522,7 @@ class ConfigParser:
             return None
         
         # Look for quoted strings near this field
-        pattern = rf'(\w+)\s*=\s*"([^"]*)";'
+        pattern = r'(\w+)\s*=\s*"([^"]*)";'
         candidates = []
         
         for match in re.finditer(pattern, content):

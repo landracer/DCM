@@ -50,7 +50,9 @@ from .server.profiles import ProfileManager
 from .mods.pbo_builder import PboBuilder
 from .mods.discovery import ModDiscovery, ModInfo, ModLoader, ModDeployer
 
-from .workshop.steamcmd import BaseSteamCmd as SteamCmd, ConsoleVisibleSteamCmd
+from .workshop.steamcmd import ConsoleVisibleSteamCmd, BaseSteamCmd
+
+SteamCmd = BaseSteamCmd  # backwards-compatible alias
 from .workshop.browser import WorkshopBrowser, WorkshopItem
 
 from .git.manager import GitManager
@@ -66,7 +68,6 @@ from .config.dzl_config import DzlConfig, create_default_config
 from .server.pid_tracker import PIDTracker, PIDEntry, cleanup_stale_pids
 from .build.cache import BuildCache
 from .workdrive.mounter import WorkDrive, MountResult
-from .workshop.steamcmd import ConsoleVisibleSteamCmd, BaseSteamCmd
 from .workshop.api import SteamWorkshopAPI, WorkshopManager, WorkshopItemInfo
 from .mcp.server import MCPServer, create_server
 from .update.manager import UpdateManager, check_for_updates

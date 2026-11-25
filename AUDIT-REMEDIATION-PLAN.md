@@ -72,12 +72,12 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 
 ## PHASE 2 — Engineering baseline (audit §4) — P1 (enables everything else)
 
-- [ ] **2.1** GitHub Actions CI: `pip install -e .[dev]` → `pytest` → `ruff check` → compileall; on push + PR.
-- [ ] **2.2** Dev extras in pyproject: `pytest`, `ruff`, `coverage`; `[tool.ruff]` with lenient starter rules (E,F,W; ignore long lines initially) so CI can go green day one, tightened later.
-- [ ] **2.3** Coverage tracking: `pytest --cov=dayzconfigmaster --cov-report=term-missing`; record baseline % and fail only if it drops below the floor (ratchet upward).
-- [ ] **2.4** Git hygiene: `git rm --cached dayzconfigmaster.egg-info/*`; move `TINKER-DEBUG.MD.txt`, `aduit.md` to `references/` (already gitignored); decide fate of `wiki/extracted_code_output.txt` (28k lines) — likely `references/`.
-- [ ] **2.5** Correct `requires-python`: either test on 3.8 in CI or raise honestly to `>=3.10` (dev box is 3.13). Recommend `>=3.10`.
-- [ ] **2.6** `AGENTS.md` at repo root: architecture map, safety policy (from DEPLOYMENT_SAFETY.md), test commands, "never do X" list — so any agent/future-you follows the rules.
+- [x] **2.1** GitHub Actions CI: `pip install -e .[dev]` → `pytest` → `ruff check` → compileall; on push + PR.
+- [x] **2.2** Dev extras in pyproject: `pytest`, `ruff`, `coverage`; `[tool.ruff]` with lenient starter rules (E,F,W; ignore long lines initially) so CI can go green day one, tightened later.
+- [x] **2.3** Coverage tracking *(floor 28%, measured 29.61%)*: `pytest --cov=dayzconfigmaster --cov-report=term-missing`; record baseline % and fail only if it drops below the floor (ratchet upward).
+- [x] **2.4** Git hygiene: `git rm --cached dayzconfigmaster.egg-info/*`; move `TINKER-DEBUG.MD.txt`, `aduit.md` to `references/` (already gitignored); decide fate of `wiki/extracted_code_output.txt` (28k lines) — likely `references/`.
+- [x] **2.5** Correct `requires-python` *(now >=3.10, CI matrix 3.10/3.12/3.13)*: either test on 3.8 in CI or raise honestly to `>=3.10` (dev box is 3.13). Recommend `>=3.10`.
+- [x] **2.6** `AGENTS.md` at repo root: architecture map, safety policy (from DEPLOYMENT_SAFETY.md), test commands, "never do X" list — so any agent/future-you follows the rules.
 
 ---
 
@@ -147,3 +147,10 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
   - RCon: `RConClient` raises `RConError` without a password; banlist reads RConPassword from cfg and skips kick when unset; GUI warns instead of silently using "rcon".
   - MCP: package + Unix socket transport marked EXPERIMENTAL, socket chmod 0600, loud startup warning (fate decision remains in 3.6).
   - 1.7 done as commit 51c424d9. Tests: +14 (`tests/test_safety_phase1.py`). Suite: 310 passing.
+- **2026-11-24 (Phase 2)** — Engineering baseline in place (2.1–2.6):
+  - `.github/workflows/ci.yml`: pip install -e .[dev] → compileall → ruff → pytest+coverage on 3.10/3.12/3.13.
+  - pyproject: dev extras (pytest, pytest-cov, ruff), `[tool.ruff]` starter ruleset (E,F,W with documented ignores), coverage `fail_under=28` (measured 29.61%), `requires-python >=3.10`.
+  - Git hygiene: egg-info, `wiki/extracted_code_output.txt`, `TINKER-DEBUG.MD.txt` untracked; scratch docs gitignored.
+  - Ruff now passes **clean repo-wide**; fixed 3 real F821 bugs along the way (missing `json` import in `mods/discovery.py` — would crash mod-config load; `DeploymentOptions` unimported annotation in app.py; duplicate/broken steamcmd imports in `__init__` while keeping the `SteamCmd` alias).
+  - `AGENTS.md` added (architecture map, safety policy, test commands, never-do list).
+  - Suite: 310 passing.

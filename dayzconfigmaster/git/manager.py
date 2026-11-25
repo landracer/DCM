@@ -27,7 +27,7 @@ class GitManager:
         """
         self.projects_root = Path(projects_root)
     
-    def _get_repo(self, mod_name: str) -> Optional["git.Repo"]:
+    def _get_repo(self, mod_name: str):
         """Get GitPython Repo object for a mod."""
         try:
             import git

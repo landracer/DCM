@@ -10,6 +10,7 @@ Mod discovery module for scanning and identifying DayZ mods.
 Scans configured roots to find available mods and their metadata.
 """
 
+import json
 import os
 from pathlib import Path
 from typing import Dict, List, Optional, Any
@@ -335,7 +336,7 @@ class ModDeployer:
                 import shutil
                 shutil.copy2(str(pbo_path), str(dest_pbo))
                 
-                return True, f"PBO deployed to server profile"
+                return True, "PBO deployed to server profile"
             
             else:
                 # Deploy to work drive (P:)
@@ -349,7 +350,7 @@ class ModDeployer:
                 import shutil
                 shutil.copy2(str(pbo_path), str(dest_pbo))
                 
-                return True, f"PBO deployed to work drive"
+                return True, "PBO deployed to work drive"
         
         except Exception as e:
             return False, f"Deployment error: {str(e)}"

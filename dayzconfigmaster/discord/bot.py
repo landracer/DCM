@@ -162,7 +162,6 @@ class DiscordBot:
     
     def start(self):
         """Start the Discord bot."""
-        import asyncio
         
         if self._running:
             return
@@ -183,7 +182,6 @@ class DiscordBot:
     
     def _run_async(self):
         """Run the asyncio event loop."""
-        import asyncio
         
         self._loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self._loop)

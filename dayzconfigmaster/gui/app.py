@@ -40,7 +40,7 @@ try:
         get_all_available_maps,
     )
     from ..config.cfg_generator import generate_server_cfg, generate_instance_cfgs, write_cfg_to_file
-    from ..config.per_instance_config import PerInstanceConfigManager, InstanceServerConfig
+    from ..config.per_instance_config import PerInstanceConfigManager, InstanceServerConfig, DeploymentOptions
 except ImportError:
     try:
         from dayzconfigmaster.config.models import (
@@ -59,7 +59,7 @@ except ImportError:
             get_all_available_maps,
         )
         from dayzconfigmaster.config.cfg_generator import generate_server_cfg, generate_instance_cfgs, write_cfg_to_file
-        from dayzconfigmaster.config.per_instance_config import PerInstanceConfigManager, InstanceServerConfig
+        from dayzconfigmaster.config.per_instance_config import PerInstanceConfigManager, InstanceServerConfig, DeploymentOptions
     except ImportError:
         from config.models import (
             EconomyConfig,
@@ -77,7 +77,7 @@ except ImportError:
             get_all_available_maps,
         )
         from config.cfg_generator import generate_server_cfg, generate_instance_cfgs, write_cfg_to_file
-        from config.per_instance_config import PerInstanceConfigManager, InstanceServerConfig
+        from config.per_instance_config import PerInstanceConfigManager, InstanceServerConfig, DeploymentOptions
 
 # Import server controller and log modules
 try:
@@ -598,7 +598,7 @@ class DayzConfigMasterApp:
         self._instance_start_buttons: Dict[str, ttk.Button] = {}
         self._instance_stop_buttons: Dict[str, ttk.Button] = {}
         # Per-instance deployment option widgets and persisted objects.
-        self._instance_deployment_options: Dict[str, Tuple[DeploymentOptions, Dict[str, tk.BooleanVar]]] = {}
+        self._instance_deployment_options: Dict[str, Tuple["DeploymentOptions", Dict[str, tk.BooleanVar]]] = {}
         
         # Server Control inner notebook references
         self._control_notebook: Optional[ttk.Notebook] = None
@@ -3234,7 +3234,7 @@ Trader2 {
         self._refresh_mod_settings()
         messagebox.showinfo(
             "Repair Complete",
-            f"cfgspawnabletypes.xml repaired.\n\nFixes applied:\n" +
+            "cfgspawnabletypes.xml repaired.\n\nFixes applied:\n" +
             "\n".join(f"• {f}" for f in result.fixes) +
             f"\n\nBackup saved to:\n{result.backup_path}",
         )
@@ -4294,7 +4294,7 @@ Trader2 {
             if protected:
                 messagebox.showwarning(
                     "Active Mods Selected",
-                    f"The following items are in the active mod list and will not be deleted:\n" +
+                    "The following items are in the active mod list and will not be deleted:\n" +
                     "\n".join(protected),
                 )
                 selected_ids = [ws_id for ws_id in selected_ids if ws_id not in active_ids]
@@ -4335,7 +4335,7 @@ Trader2 {
 
             summary = f"Deleted {len(deleted)} folder(s), freed {parser._format_size(freed)}."
             if failed:
-                summary += f"\n\nFailed:\n" + "\n".join(failed)
+                summary += "\n\nFailed:\n" + "\n".join(failed)
             messagebox.showinfo("Cleanup Complete", summary)
 
         btn_frame = ttk.Frame(dialog)
@@ -5246,7 +5246,7 @@ wait
                     ],
                     "port": int(instance["game_port"].get() or 2302),
                     "max_players": int(self.input_widgets.get("Max Players", (None, {}))[0].get() or 60),
-                    "profile": instance["profile"].get() or f"profiles",
+                    "profile": instance["profile"].get() or "profiles",
                 })
 
             try:
@@ -10868,7 +10868,7 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
                 
                 if isinstance(config, ServerConfig):
                     self._update_server_config_ui(config)
-                    msg = f"Successfully loaded serverDZ.cfg\n"
+                    msg = "Successfully loaded serverDZ.cfg\n"
                     msg += f"Hostname: {config.name}\n"
                     msg += f"Port: {config.port}\n"
                     msg += f"Max Players: {config.max_players}\n"
@@ -11823,29 +11823,26 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
         Prune orphans, add missing entries, and return
         ``(kept, added, removed)`` display names.
         """
-        from dayzconfigmaster.mods.integration import (
-            ModIntegrationManager,
-            _mod_display_name_from_path,
-        )
+        from dayzconfigmaster.mods.integration import ModIntegrationManager
 
         manager = ModIntegrationManager(instance_root)
         state = manager.load_state()
         active = list(state.get("active_mods", []) or [])
         active_set = set(active)
 
+        # Link names must match ModIntegrationManager's convention:
+        # "@" + folder name, which is exactly what the deployer produces.
         deployed_names = []
         for raw_mod in [m.strip() for m in mods_str.split(";") if m.strip()]:
             mod_path = Path(raw_mod)
-            if not mod_path.is_absolute():
-                mod_path = instance_root / raw_mod
             try:
                 if not mod_path.exists():
                     continue
-                display = _mod_display_name_from_path(mod_path)
-            except Exception:
+            except OSError:
                 continue
-            if display and display not in deployed_names:
-                deployed_names.append(display)
+            link_name = "@" + mod_path.name.lstrip("@")
+            if link_name not in deployed_names:
+                deployed_names.append(link_name)
 
         deployed_set = set(deployed_names)
         kept = [name for name in active if name in deployed_set]
@@ -12306,7 +12303,6 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
         Only a small slice of each candidate PBO is scanned so multi-gigabyte
         files cannot blow up memory.
         """
-        import re
         _MAX_PBO_SCAN_BYTES = 2 * 1024 * 1024  # 2 MB
 
         def _scan_file(path: Path) -> Optional[str]:

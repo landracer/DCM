@@ -45,3 +45,8 @@ references/
 *.bin
 *.bak
 *.backup_*
+
+# local scratch docs
+TINKER-DEBUG.MD.txt
+aduit.md
+extracted_code_output.txt
