@@ -14,6 +14,7 @@ This module provides robust integration with Steam Workshop using:
 
 import os
 import json
+import shutil
 import subprocess
 import requests
 from pathlib import Path
@@ -235,20 +236,31 @@ class SteamWorkshopAPI:
         try:
             from .steamcmd import ConsoleVisibleSteamCmd, BaseSteamCmd
             
-            # Find steamcmd
-            local_steamcmd = Path("/home/sysadmin/Documents/git/DayzConfigMaster/steamcmd")
-            if (local_steamcmd / "steamcmd.sh").exists():
-                steamcmd_path = local_steamcmd
-            else:
-                steamcmd_path = None
-                for possible_path in [
-                    Path.home() / "Steam" / "steamcmd",
-                    Path("/usr/share/steam/steamcmd"),
-                    Path("/opt/steam/steamcmd")
-                ]:
-                    if (possible_path / "steamcmd.sh").exists():
-                        steamcmd_path = possible_path
-                        break
+            # Discover steamcmd: PATH first, then well-known locations.
+            # (A former hardcoded repo path pointed at an empty directory
+            # and silently disabled workshop downloads on every other box.)
+            steamcmd_path: Optional[Path] = None
+            env_override = os.environ.get("DCM_STEAMCMD_PATH", "").strip()
+            candidates: List[Path] = []
+            if env_override:
+                candidates.append(Path(env_override))
+            which_shutil = shutil.which("steamcmd")
+            if which_shutil:
+                candidates.append(Path(which_shutil).parent)
+            candidates.extend([
+                Path.home() / ".steamcmd",
+                Path.home() / "Steam" / "steamcmd",
+                Path("/usr/share/steam/steamcmd"),
+                Path("/opt/steam/steamcmd"),
+                Path("/usr/local/steamcmd"),
+            ])
+            for candidate in candidates:
+                launcher = candidate / "steamcmd.sh"
+                if not launcher.is_file():
+                    launcher = candidate / "steamcmd"
+                if launcher.is_file():
+                    steamcmd_path = candidate
+                    break
             
             if not steamcmd_path:
                 return False, "SteamCMD installation not found. Please install SteamCMD."

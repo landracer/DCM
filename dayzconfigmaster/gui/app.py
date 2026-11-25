@@ -6541,14 +6541,42 @@ Requirements:
 
         config_filename = instance.get("config_file", {}).get() or f"serverDZ_{instance_id}.cfg"
 
+        # Ports and mods for the extended drift/port/key checks. All optional:
+        # the checker silently skips probes it has no inputs for.
+        ports: List[int] = []
+        for key in ("game_port", "query_port", "steam_port"):
+            widget = instance.get(key, {})
+            try:
+                value = int((widget.get() if hasattr(widget, "get") else widget) or 0)
+            except (TypeError, ValueError):
+                value = 0
+            if value > 0:
+                ports.append(value)
+        mods_str = self._get_instance_mods(instance) or ""
+        mod_paths = tuple(m.strip() for m in mods_str.split(";") if m.strip())
+
         checker = InstancePreflightChecker(
             instance_root=instance_root,
             instance_id=instance_id,
             map_name=map_name,
             config_filename=config_filename,
             profile_dir=profile_dir,
+            base_server_dir=Path(dayz_path) if dayz_path else None,
+            ports=tuple(ports),
+            mod_paths=mod_paths,
         )
         result = checker.run()
+
+        # Defense-in-depth: any detected drift invalidates the quick-skip
+        # manifest, so even a dismissed refresh dialog cannot let a stale
+        # deployment boot against a freshly updated base install.
+        if any(issue.rule.startswith('drift-') for issue in result.issues):
+            try:
+                from dayzconfigmaster.config.deployment_manifest import DeploymentManifestManager
+
+                DeploymentManifestManager(instance_root).mark_forced()
+            except Exception:
+                pass
 
         if result.has_warnings:
             for issue in result.warnings:
@@ -8695,6 +8723,11 @@ Requirements:
             messagebox.showerror("Mission Folder Error", preflight_prep_msg)
             return
 
+        # Detect base-install drift (Steam auto-update) and offer a refresh
+        # before anything else touches the instance.
+        if not self._refresh_instances_before_start([instance]):
+            return False, f"Instance {instance_id}: start aborted — base-server drift not resolved"
+
         # Run filesystem/database preflight checks before deployment.
         preflight_ok, preflight_msg = self._run_instance_preflight(instance)
         self.log_text.insert(tk.END, f"[{self._get_timestamp()}] {preflight_msg}\n")
@@ -8898,6 +8931,15 @@ Requirements:
                     self.log_text.insert(
                         tk.END,
                         f"[{self._get_timestamp()}] ERROR Instance {instance_id}: {backup_msg}\n"
+                    )
+                    continue
+
+                # Detect base-install drift (Steam auto-update) and offer a
+                # refresh before anything else touches the instance.
+                if not self._refresh_instances_before_start([instance]):
+                    self.log_text.insert(
+                        tk.END,
+                        f"[{self._get_timestamp()}] Instance {instance_id}: start aborted — base-server drift not resolved\n",
                     )
                     continue
 
@@ -9126,6 +9168,7 @@ Requirements:
             return
 
         # Run filesystem/database preflight checks before deployment.
+        self._refresh_instances_before_start([pseudo_instance])
         preflight_ok, preflight_msg = self._run_instance_preflight(pseudo_instance)
         self.log_text.insert(tk.END, f"[{self._get_timestamp()}] {preflight_msg}\n")
         if not preflight_ok:
@@ -11569,6 +11612,298 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
         base = "DayZDiag" if mode == "debug" else "DayZServer"
         return f"{base}_instance_{instance_id}"
 
+    # ------------------------------------------------------------------
+    # Base-drift refresh (Phase 0.2.3)
+    # ------------------------------------------------------------------
+
+    def _instance_vars_for_id(self, instance_id: int):
+        """Find the live instance widget dict for a numeric instance id."""
+        for instance in getattr(self, "_instance_vars", []):
+            try:
+                if int(instance["id"].get() or 0) == int(instance_id):
+                    return instance
+            except (KeyError, ValueError, AttributeError):
+                continue
+        return None
+
+    def _instance_root_for_id(self, instance_id: int):
+        """Resolve an instance root folder (live widgets first, disk fallback)."""
+        instance = self._instance_vars_for_id(instance_id)
+        if instance is not None:
+            root = instance.get("root_folder", {})
+            root_str = root.get() if hasattr(root, "get") else ""
+            root_str = self._sanitize_instance_root(root_str or "", instance_id)
+            if root_str:
+                return Path(root_str)
+        default_root = self._get_default_instance_root(instance_id)
+        return Path(default_root) if default_root else None
+
+    def refresh_instance_from_base(self, instance_id: int):
+        """Force-refresh one instance runtime files from the base install.
+
+        Safe by design: never touches profiles, mpmissions, players.db, or
+        storage. Steps: remove stale binary copies, drop the shared Steam/
+        runtime symlink, re-link required base files (fresh binaries + new
+        stock maps), redeploy mod wrappers/keys, and re-save the deployment
+        manifest with the current base fingerprint.
+
+        Returns (ok, messages).
+        """
+        messages: List[str] = []
+        dayz_path = self.dayz_path_var.get().strip()
+        if not dayz_path or not Path(dayz_path).is_dir():
+            return False, ["DayZ Server Path is not set or missing; configure it in Server Control."]
+
+        instance_root = self._instance_root_for_id(instance_id)
+        if instance_root is None or not instance_root.is_dir():
+            return False, [f"Instance {instance_id} root folder not found; nothing to refresh."]
+
+        base_dir = Path(dayz_path)
+        from dayzconfigmaster.server.version_fingerprint import (
+            compute_base_fingerprint,
+            latest_rpt_version,
+            stale_instance_binaries,
+        )
+
+        version = latest_rpt_version(base_dir / "profiles") or ""
+        fingerprint = compute_base_fingerprint(base_dir, version=version)
+        messages.append(
+            f"Base server: {fingerprint.version or 'version unknown'} "
+            f"(maps: {', '.join(fingerprint.stock_maps) or 'none'})"
+        )
+
+        # 1) Stale binary copies from a previous base version.
+        for stale in stale_instance_binaries(instance_root, base_dir):
+            try:
+                stale.unlink()
+                messages.append(f"Removed stale binary copy: {stale.name}")
+            except OSError as exc:
+                return False, messages + [f"Could not remove stale binary {stale.name}: {exc}"]
+
+        # 2) Shared Steam/ runtime-state symlink (breaks multi-instance).
+        steam_link = instance_root / "Steam"
+        if steam_link.is_symlink():
+            try:
+                steam_link.unlink()
+                messages.append("Removed shared Steam runtime symlink; instance gets a private state dir")
+            except OSError as exc:
+                messages.append(f"Warning: could not remove shared Steam symlink: {exc}")
+
+        # 3) Re-link required base files (also copies fresh instance binaries).
+        config_filename = f"serverDZ_{instance_id}.cfg"
+        instance_vars = self._instance_vars_for_id(instance_id)
+        if instance_vars is not None:
+            cfg_widget = instance_vars.get("config_file", {})
+            if hasattr(cfg_widget, "get"):
+                config_filename = cfg_widget.get() or config_filename
+        try:
+            self._link_base_server_files(base_dir, instance_root, config_filename)
+            messages.append("Re-linked base server files into the instance")
+        except Exception as exc:
+            return False, messages + [f"Failed to re-link base files: {exc}"]
+
+        # 4) Re-deploy mod wrappers and signature keys.
+        mods_str = ""
+        if instance_vars is not None:
+            try:
+                mods_str = self._get_instance_mods(instance_vars) or ""
+            except Exception:
+                mods_str = ""
+        if not mods_str:
+            try:
+                from dayzconfigmaster.config.deployment_manifest import DeploymentManifestManager
+
+                saved = DeploymentManifestManager(instance_root).load()
+                mods_str = saved.mods_str if saved else ""
+            except Exception:
+                mods_str = ""
+        if mods_str:
+            try:
+                self._deploy_mods_and_keys(instance_root, mods_str)
+                messages.append("Re-deployed mod wrappers and signature keys")
+            except Exception as exc:
+                messages.append(f"Warning: mod/key redeploy failed: {exc}")
+        else:
+            messages.append("No mod list found for this instance; skipped mod/key redeploy")
+
+        # 4b) Reconcile the mod-integration active list against deployed mods.
+        if mods_str:
+            try:
+                _kept, added, removed = self._reconcile_integration_state(instance_root, mods_str)
+                if added or removed:
+                    messages.append(
+                        "Reconciled mod_integration.json: +" + str(len(added))
+                        + " added, -" + str(len(removed)) + " orphaned removed"
+                        + ((" (" + ", ".join(removed[:5]) + ")") if removed else "")
+                    )
+            except Exception as exc:
+                messages.append(f"Warning: integration reconcile failed: {exc}")
+
+        # 5) Re-save the manifest so quick-skip sees the refreshed state.
+        try:
+            self._refresh_deployment_manifest(instance_id, instance_root, mods_str)
+            messages.append("Deployment manifest updated with the current base fingerprint")
+        except Exception as exc:
+            messages.append(f"Warning: manifest refresh failed: {exc}")
+
+        messages.append("Refresh complete.")
+        return True, messages
+
+    @staticmethod
+    def _reconcile_integration_state(instance_root: Path, mods_str: str):
+        """Prune/repair mod_integration.json active_mods against deployed mods.
+
+        The active-mod list drives which XML fragments get merged into the
+        mission. Entries left over from removed mods (orphans) silently keep
+        modifying XML, while newly deployed mods are missing from the list.
+        Prune orphans, add missing entries, and return
+        ``(kept, added, removed)`` display names.
+        """
+        from dayzconfigmaster.mods.integration import (
+            ModIntegrationManager,
+            _mod_display_name_from_path,
+        )
+
+        manager = ModIntegrationManager(instance_root)
+        state = manager.load_state()
+        active = list(state.get("active_mods", []) or [])
+        active_set = set(active)
+
+        deployed_names = []
+        for raw_mod in [m.strip() for m in mods_str.split(";") if m.strip()]:
+            mod_path = Path(raw_mod)
+            if not mod_path.is_absolute():
+                mod_path = instance_root / raw_mod
+            try:
+                if not mod_path.exists():
+                    continue
+                display = _mod_display_name_from_path(mod_path)
+            except Exception:
+                continue
+            if display and display not in deployed_names:
+                deployed_names.append(display)
+
+        deployed_set = set(deployed_names)
+        kept = [name for name in active if name in deployed_set]
+        removed = [name for name in active if name not in deployed_set]
+        added = [name for name in deployed_names if name not in active_set]
+
+        if added or removed:
+            manager.save_state(kept + added)
+        return kept + added, added, removed
+
+    def _refresh_deployment_manifest(self, instance_id: int, instance_root: Path, mods_str: str) -> None:
+        """Recompute and save the deployment manifest for a refreshed instance."""
+        from dayzconfigmaster.config.deployment_manifest import DeploymentManifestManager
+        from dayzconfigmaster.config.per_instance_config import PerInstanceConfigManager
+        from dayzconfigmaster.mods.integration import ModIntegrationManager
+
+        instance_vars = self._instance_vars_for_id(instance_id)
+        if instance_vars is None:
+            raise RuntimeError("instance not configured in the UI")
+
+        per_instance_mgr = PerInstanceConfigManager(instance_root)
+        spawn_loadout = per_instance_mgr.load_spawn_loadout()
+        mod_settings_overrides = per_instance_mgr.load_mod_settings_overrides()
+        mod_integration_state = ModIntegrationManager(instance_root).load_state()
+
+        cfg_content = ""
+        cfg_path = instance_root / f"serverDZ_{instance_id}.cfg"
+        if cfg_path.exists():
+            try:
+                cfg_content = cfg_path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                cfg_content = ""
+
+        mission_source = instance_vars.get("mission_path")
+        mission_source_path = None
+        if mission_source is not None and hasattr(mission_source, "get"):
+            value = (mission_source.get() or "").strip()
+            if value:
+                mission_source_path = Path(value)
+
+        manifest_mgr = DeploymentManifestManager(instance_root)
+        current_manifest = manifest_mgr.compute(
+            instance=instance_vars,
+            dayz_server_path=Path(self.dayz_path_var.get().strip()),
+            instance_root=instance_root,
+            mods_str=mods_str,
+            mission_source_path=mission_source_path,
+            spawn_loadout=spawn_loadout.to_dict(),
+            mod_settings_overrides={k: v.to_dict() for k, v in mod_settings_overrides.items()},
+            mod_integration_state=mod_integration_state,
+            cfg_content=cfg_content,
+            resolve_mod_source=self._resolve_mod_source_for_manifest,
+        )
+        manifest_mgr.save(current_manifest)
+
+    def _drift_report_for_instance(self, instance_id: int, instance_root: Path):
+        """Compute the drift report for one instance (None when base missing)."""
+        dayz_path = self.dayz_path_var.get().strip()
+        if not dayz_path or not Path(dayz_path).is_dir():
+            return None
+        from dayzconfigmaster.config.deployment_manifest import DeploymentManifestManager
+        from dayzconfigmaster.server.drift_check import check_instance_drift
+
+        saved = DeploymentManifestManager(instance_root).load()
+        token = saved.base_fingerprint_token if saved else ""
+        return check_instance_drift(instance_root, Path(dayz_path), manifest_fingerprint_token=token)
+
+    def _refresh_drift_dialog(self, drifted) -> bool:
+        """Ask whether to refresh instances with detected drift."""
+        from tkinter import messagebox
+
+        lines = []
+        for instance_id, report in drifted:
+            errors = report.error_findings()
+            headline = errors[0].message if errors else report.summary_lines()[0]
+            lines.append(f"Instance {instance_id}: {headline}")
+        answer = messagebox.askyesno(
+            "Base Server Updated",
+            "DayZ was updated on this machine and these instances no longer "
+            "match the base server:\n\n"
+            + "\n".join(lines)
+            + "\n\nRefresh them now from the base server?\n"
+            "(Safe: never touches profiles, missions, players.db or storage.)",
+        )
+        return bool(answer)
+
+    def _refresh_instances_before_start(self, instances) -> bool:
+        """Start-flow hook: detect drift, offer refresh, apply on approval.
+
+        Returns True when it is safe to continue starting; False when the
+        user declined to fix blocking drift.
+        """
+        drifted = []
+        for instance in instances:
+            try:
+                instance_id = int(instance["id"].get() or 0)
+            except (KeyError, ValueError, AttributeError):
+                continue
+            root = instance.get("root_folder", {})
+            root_str = root.get() if hasattr(root, "get") else ""
+            root_str = self._sanitize_instance_root(root_str or "", instance_id)
+            if not root_str or not Path(root_str).is_dir():
+                continue
+            report = self._drift_report_for_instance(instance_id, Path(root_str))
+            if report is not None and report.has_errors:
+                drifted.append((instance_id, report))
+
+        if not drifted:
+            return True
+        if not self._refresh_drift_dialog(drifted):
+            return False
+        for instance_id, _report in drifted:
+            _ok, messages = self.refresh_instance_from_base(instance_id)
+            for message in messages:
+                self.log_text.insert(
+                    tk.END,
+                    f"[{self._get_timestamp()}] Refresh[{instance_id}]: {message}\n",
+                )
+            self.log_text.see(tk.END)
+        return True
+
+
     def _build_isolated_instance_env(self, instance_root: Path) -> Dict[str, str]:
         """Build an environment that isolates per-instance Steam/IPC sockets.
 
@@ -11724,8 +12059,23 @@ To use these features, configure your Steam Web API key in Preferences (Steam Wo
             "keys",
         }
 
+        # Runtime-state directories that must never be symlinked from the
+        # base install: sharing Steam IPC state across instances is what made
+        # only the first-started server connectable. A pre-existing symlink
+        # is removed below so a private directory takes its place.
+        runtime_state = {"Steam"}
+        for state_name in runtime_state:
+            state_path = instance_dir / state_name
+            if state_path.is_symlink():
+                try:
+                    state_path.unlink()
+                except OSError:
+                    pass
+
         for item in base_server_dir.iterdir():
             if item.name in protected:
+                continue
+            if item.name in runtime_state:
                 continue
             if item.name in {"DayZServer", "DayZServer_x64", "DayZDiag", "DayZDiag_x64"}:
                 # The executable was copied with an instance-specific name above.

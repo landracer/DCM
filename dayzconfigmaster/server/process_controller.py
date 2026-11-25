@@ -130,6 +130,8 @@ class ProcessController:
         """
         try:
             # Determine executable based on mode
+        # (fingerprint staleness is checked by the drift preflight in the GUI
+        # and by dayzconfigmaster.server.drift_check for callers outside it.)
             if exe_path is not None:
                 exe_path = Path(exe_path)
                 if not exe_path.exists():
@@ -149,6 +151,12 @@ class ProcessController:
                 cmd.extend(["-filePatching", "-dologs", "-adminLog", "-freezecheck"])
             else:
                 cmd.extend(["-dologs", "-adminLog", "-freezecheck"])
+
+            # BattlEye path parity with the working stock start.sh
+            # (-BEpath=battleye). Only when the instance actually has the
+            # folder, so servers without BE files are unaffected.
+            if cwd is not None and (Path(cwd) / "battleye").exists():
+                cmd.append("-BEpath=battleye")
             
             # Server-specific parameters
             cmd.append(f"-port={port}")
@@ -177,6 +185,19 @@ class ProcessController:
             # if no instance cwd was supplied) so it can find config, addons/, dta/, etc.
             process_cwd = cwd if cwd is not None else self.dayz_path
             self._start_process(process_name, cmd, cwd=process_cwd, terminal=terminal, env=env)
+
+            # Launch telemetry: record the command and watch for early death
+            # so a failed start always leaves an evidence trail (Phase 0.2.1).
+            try:
+                self._record_launch_telemetry(
+                    process_name=process_name,
+                    cmd=cmd,
+                    cwd=process_cwd,
+                    env=env,
+                    profiles_path=profiles_path,
+                )
+            except Exception:
+                logger.exception("launch telemetry failed (non-fatal)")
             
             # Start client if requested
             if client:
@@ -218,6 +239,37 @@ class ProcessController:
         except Exception as e:
             return False, f"Failed to start client: {str(e)}"
     
+    def _record_launch_telemetry(
+        self,
+        process_name: str,
+        cmd: List[str],
+        cwd: Optional[Path],
+        env: Optional[Dict[str, str]],
+        profiles_path: Optional[str],
+    ) -> None:
+        """Write the launch log and watch the new process for early death.
+
+        The watcher runs in a daemon thread so the GUI is never blocked; it
+        only exists to capture evidence, never to change server behavior.
+        """
+        if cwd is None:
+            return
+        from dayzconfigmaster.server.launch_diagnostics import LaunchRecorder
+
+        instance_id = process_name.replace("server_instance_", "").replace("server", "0")
+        recorder = LaunchRecorder(Path(cwd), instance_id)
+        recorder.record_launch(cmd, Path(cwd), env)
+        process = self.processes.get(process_name)
+        profile_dir = Path(profiles_path) if profiles_path else Path(cwd) / "profiles"
+
+        def _watch() -> None:
+            try:
+                recorder.finalize_from_process(process, profile_dir)
+            except Exception:
+                logger.exception("launch telemetry watcher failed (non-fatal)")
+
+        threading.Thread(target=_watch, daemon=True).start()
+
     def _start_process(
         self,
         name: str,

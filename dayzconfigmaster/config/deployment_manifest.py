@@ -80,7 +80,9 @@ class DeploymentManifest:
     mod_fingerprints: Dict[str, str] = field(default_factory=dict)
     mission_source_fingerprint: str = ""
     mission_deployed_fingerprint: str = ""
-    version: int = 2
+    base_fingerprint_token: str = ""
+    base_fingerprint_dict: Dict[str, Any] = field(default_factory=dict)
+    version: int = 3
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -101,7 +103,9 @@ class DeploymentManifest:
             mod_fingerprints=data.get("mod_fingerprints", {}),
             mission_source_fingerprint=data.get("mission_source_fingerprint", ""),
             mission_deployed_fingerprint=data.get("mission_deployed_fingerprint", ""),
-            version=data.get("version", 2),
+            base_fingerprint_token=data.get("base_fingerprint_token", ""),
+            base_fingerprint_dict=data.get("base_fingerprint_dict", {}),
+            version=data.get("version", 3),
         )
 
     def equals(self, other: "DeploymentManifest") -> bool:
@@ -120,6 +124,7 @@ class DeploymentManifest:
             and self.mod_fingerprints == other.mod_fingerprints
             and self.mission_source_fingerprint == other.mission_source_fingerprint
             and self.mission_deployed_fingerprint == other.mission_deployed_fingerprint
+            and self.base_fingerprint_token == other.base_fingerprint_token
             and self.version == other.version
         )
 
@@ -197,6 +202,23 @@ class DeploymentManifestManager:
         if deployed_mission_dir is not None:
             mission_deployed_fingerprint = _dir_fingerprint(deployed_mission_dir)
 
+        # Base-install fingerprint: guarantees a Steam/DayZ update can never
+        # be quick-skipped over (the v1.30 drift incident).
+        base_fingerprint_token = ""
+        base_fingerprint_dict: Dict[str, Any] = {}
+        try:
+            from dayzconfigmaster.server.version_fingerprint import (
+                compute_base_fingerprint,
+                latest_rpt_version,
+            )
+
+            version = latest_rpt_version(Path(dayz_server_path) / "profiles") or ""
+            fingerprint = compute_base_fingerprint(Path(dayz_server_path), version=version)
+            base_fingerprint_token = fingerprint.token
+            base_fingerprint_dict = fingerprint.to_dict()
+        except Exception:
+            pass
+
         def _jsonify(obj: Any) -> str:
             try:
                 return json.dumps(obj, sort_keys=True, ensure_ascii=False)
@@ -217,6 +239,8 @@ class DeploymentManifestManager:
             mod_fingerprints=mod_fingerprints,
             mission_source_fingerprint=mission_source_fingerprint,
             mission_deployed_fingerprint=mission_deployed_fingerprint,
+            base_fingerprint_token=base_fingerprint_token,
+            base_fingerprint_dict=base_fingerprint_dict,
         )
 
     @staticmethod
@@ -270,5 +294,12 @@ def compute_quick_skip_status(
     mission_dir = manager._find_deployed_mission_dir(root)
     if mission_dir is None or not mission_dir.exists():
         return False, "mission folder missing"
+
+    # Never skip across a base-server (Steam) update, even if the saved
+    # manifest pre-dates fingerprint tracking.
+    if not saved.base_fingerprint_token:
+        return False, "legacy manifest without base fingerprint; refreshing"
+    if current.base_fingerprint_token and saved.base_fingerprint_token != current.base_fingerprint_token:
+        return False, "base server install changed (DayZ update); refreshing instance"
 
     return True, "manifest matches and outputs present"

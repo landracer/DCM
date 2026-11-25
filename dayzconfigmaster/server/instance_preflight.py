@@ -114,6 +114,9 @@ class InstancePreflightChecker:
         map_name: str = "",
         config_filename: Optional[str] = None,
         profile_dir: Optional[Path] = None,
+        base_server_dir: Optional[Path] = None,
+        ports: Optional[Tuple[int, ...]] = None,
+        mod_paths: Optional[Tuple[str, ...]] = None,
     ):
         self.instance_root = Path(instance_root)
         self.instance_id = instance_id
@@ -124,6 +127,9 @@ class InstancePreflightChecker:
             if profile_dir
             else self.instance_root / "profiles"
         )
+        self.base_server_dir = Path(base_server_dir) if base_server_dir else None
+        self.ports = tuple(ports or ())
+        self.mod_paths = tuple(mod_paths or ())
         self._mission_dir: Optional[Path] = None
         self._storage_path: Optional[Path] = None
 
@@ -146,8 +152,100 @@ class InstancePreflightChecker:
         self._check_players_db_integrity(result)
         self._check_players_db_backup_consistency(result)
         self._check_players_db_writable(result)
+        # Base-install drift: catches the "Steam updated DayZ under our
+        # instances" failure class before launch (see version_fingerprint).
+        self._check_base_drift(result)
+        # Port conflicts (e.g. a manually started server squatting 2302).
+        self._check_ports(result)
+        # Missing mod signatures with verifySignatures=2 (silent rejects).
+        self._check_mod_keys(result)
 
         return result
+
+    def _check_base_drift(self, result: InstancePreflightResult) -> None:
+        """Compare the instance against its base DayZ server install."""
+        if self.base_server_dir is None or not self.base_server_dir.is_dir():
+            return
+        try:
+            from dayzconfigmaster.config.deployment_manifest import (
+                DeploymentManifestManager,
+            )
+            from dayzconfigmaster.server.drift_check import check_instance_drift
+
+            manifest = DeploymentManifestManager(self.instance_root).load()
+            token = manifest.base_fingerprint_token if manifest else ""
+            report = check_instance_drift(
+                self.instance_root,
+                self.base_server_dir,
+                manifest_fingerprint_token=token,
+            )
+        except Exception as exc:  # drift check must never break preflight
+            result.add(
+                Severity.WARNING,
+                "base-drift-check-failed",
+                f"Could not run base-install drift check: {exc}",
+                None,
+                None,
+            )
+            return
+
+        severity_map = {"error": Severity.ERROR, "warning": Severity.WARNING}
+        for finding in report.findings:
+            result.add(
+                severity_map.get(finding.severity, Severity.WARNING),
+                f"drift-{finding.fix_id.lower().replace('_', '-')}",
+                finding.message,
+                Path(finding.paths[0]) if finding.paths else None,
+                "Run 'Refresh from base server' on this instance.",
+            )
+
+    def _check_ports(self, result: InstancePreflightResult) -> None:
+        """Probe the instance's UDP ports and name any holder process."""
+        if not self.ports:
+            return
+        try:
+            from dayzconfigmaster.server.port_key_check import check_ports as probe
+
+            busy = probe(self.ports, protocol="udp")
+        except Exception:
+            return
+        for status in busy:
+            result.add(
+                Severity.ERROR,
+                "port-in-use",
+                (
+                    f"Instance {self.instance_id} cannot start: {status.describe()}. "
+                    "Stop the other server or change this instance's ports."
+                ),
+                None,
+                f"Free UDP port {status.port} (currently {status.holder or 'occupied'}) "
+                "or assign different ports to this instance.",
+            )
+
+    def _check_mod_keys(self, result: InstancePreflightResult) -> None:
+        """Verify every deployed mod's .bikey exists in the instance keys/."""
+        if not self.mod_paths:
+            return
+        try:
+            from dayzconfigmaster.server.port_key_check import missing_mod_keys
+
+            missing = missing_mod_keys(self.instance_root, self.mod_paths)
+        except Exception:
+            return
+        if missing:
+            names = ", ".join(sorted(missing)[:8])
+            result.add(
+                Severity.WARNING,
+                "mod-keys-missing",
+                (
+                    f"Instance {self.instance_id} is missing {len(missing)} mod "
+                    f"signature key(s): {names}. With verifySignatures=2 those "
+                    "mods will be rejected."
+                ),
+                self.instance_root / "keys",
+                "Redeploy mods and keys (DCM does this during deployment).",
+            )
+
 
     def _resolve_mission_dir(self, result: InstancePreflightResult) -> None:
         """Locate the mission directory for the configured map."""

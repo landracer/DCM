@@ -43,6 +43,7 @@ def test_manifest_skip_when_outputs_present(tmp_path: Path) -> None:
         instance_root=str(tmp_path),
         mods_str="@CF",
         cfg_content_hash="abc",
+        base_fingerprint_token="v3:testtoken",
     )
     mgr.save(manifest)
 

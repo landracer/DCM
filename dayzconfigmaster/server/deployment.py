@@ -407,7 +407,10 @@ def deploy_instance(
                         continue
                     if item.name.startswith("@"):
                         continue
-                    if item.is_dir() and item.name in {"enoch", "chernarusplus", "sakhal"}:
+                    if item.is_dir() and (item / "data").is_dir():
+                        # Stock map data folders (chernarusplus, enoch,
+                        # sakhal, nasdara, ...): link any folder that carries
+                        # map data so new stock maps need no code change.
                         dst = instance_dir / item.name
                         _relative_symlink(item, dst)
         else:
@@ -507,6 +510,7 @@ def generate_start_script(
         "-dologs",
         "-adminLog",
         "-freezecheck",
+        "-BEpath=battleye",
     ]
     if mod_string:
         params.append(f'-mod="{mod_string}"')

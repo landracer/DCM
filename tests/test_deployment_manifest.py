@@ -60,6 +60,7 @@ def test_quick_skip_false_without_manifest(tmp_path: Path) -> None:
         instance_root=str(tmp_path),
         mods_str="@CF",
         cfg_content_hash="abc123",
+        base_fingerprint_token="v3:testtoken",
     )
     can_skip, reason = compute_quick_skip_status(tmp_path, current)
     assert can_skip is False
@@ -75,6 +76,7 @@ def test_quick_skip_false_without_mission(tmp_path: Path) -> None:
         instance_root=str(tmp_path),
         mods_str="@CF",
         cfg_content_hash="abc123",
+        base_fingerprint_token="v3:testtoken",
     )
     mgr.save(current)
     can_skip, reason = compute_quick_skip_status(tmp_path, current)
@@ -92,6 +94,7 @@ def test_quick_skip_true_when_manifest_and_mission_present(tmp_path: Path) -> No
         instance_root=str(tmp_path),
         mods_str="@CF",
         cfg_content_hash="abc123",
+        base_fingerprint_token="v3:testtoken",
     )
     mgr.save(current)
     can_skip, reason = compute_quick_skip_status(tmp_path, current)

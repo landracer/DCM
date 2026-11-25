@@ -42,19 +42,19 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 
 ### 0.2 Items
 
-- [ ] **0.2.1 Launch-failure telemetry** — wrap instance start in DCM: capture stdout/stderr + exit code + `profiles/` RPT creation into `logs/dcm_launch_<instance>_<ts>.log`; classify known signatures (Text file busy, port in use, signature fail, missing dta/addons, Steam init fail). *(No more failing with zero evidence.)*
-- [ ] **0.2.2 Version fingerprint in deployment manifest** — store base-install fingerprint (DayZServer size+mtime, `dta/*.pbo` hash list, exe version line if parseable) in `dcm_deployed_manifest.json`. `compute_quick_skip_status()` must **never** quick-skip when the fingerprint changed; preflight warns "instance runtime is from v1.27, base is v1.30 — refresh".
-- [ ] **0.2.3 Base-drift refresh action** — per-instance + "all instances" *Refresh from base server*: re-run `_link_base_server_files` unconditionally, replace stale local copies (old instance binaries, `Steam/` state symlinks), re-copy keys, update manifest. GUI button + CLI (`dzl instance refresh <id>|--all`). Respects the Deployment Options approval model.
-- [ ] **0.2.4 Fix known drift defects found in forensics**:
-  - [ ] Do not symlink instance `Steam/` runtime-state dir (exclude like CrashReporter); it must be per-instance.
-  - [ ] Remove/quarantine stale non-symlink runtime copies (old `DayZServer_instance_*`) when base fingerprint changed.
-  - [ ] Add `nasdara` to `STOCK_WORLD_NAMES` (`config/mission_registry.py:32`) + audit all other hardcoded stock-map lists (`map_parser.py`, preflight, wiki).
-  - [ ] Add `-BEpath=battleye` to launch args (parity with working virgin start.sh).
-  - [ ] Key-sync check at preflight: every mod key must exist in instance `keys/` when `verifySignatures=2` (currently silent — found `PwwN_GLOBAL.bikey` missing).
-  - [ ] Auto-refresh stale `mod_integration.json` active-mod list against actual deployed mods; warn on orphans (`@1646187754` etc.).
-- [ ] **0.2.5 Port-conflict detection at preflight** — probe game/query/steam ports before launch; if occupied (e.g. virgin control server on 2302), report exactly which PID holds it instead of failing silently.
-- [ ] **0.2.6 SteamCMD discovery** — replace `workshop/api.py:239` hardcoded repo path with: config value → PATH lookup → known locations; validate the found `steamcmd.sh` is executable.
-- [ ] **0.2.7 Live verification with user present** — stop virgin control (or use spare ports), run DCM "Start in Terminal" on server1, capture the new launch log + RPT, confirm boot to "Mission loaded", then server2/3/4. Record result in Status log.
+- [x] **0.2.1 Launch-failure telemetry** — wrap instance start in DCM: capture stdout/stderr + exit code + `profiles/` RPT creation into `logs/dcm_launch_<instance>_<ts>.log`; classify known signatures (Text file busy, port in use, signature fail, missing dta/addons, Steam init fail). *(No more failing with zero evidence.)*
+- [x] **0.2.2 Version fingerprint in deployment manifest** — store base-install fingerprint (DayZServer size+mtime, `dta/*.pbo` hash list, exe version line if parseable) in `dcm_deployed_manifest.json`. `compute_quick_skip_status()` must **never** quick-skip when the fingerprint changed; preflight warns "instance runtime is from v1.27, base is v1.30 — refresh".
+- [x] **0.2.3 Base-drift refresh action** *(GUI + preflight dialog done; `dzl instance refresh` CLI deferred to Phase 2 CLI work)* — per-instance + "all instances" *Refresh from base server*: re-run `_link_base_server_files` unconditionally, replace stale local copies (old instance binaries, `Steam/` state symlinks), re-copy keys, update manifest. GUI button + CLI (`dzl instance refresh <id>|--all`). Respects the Deployment Options approval model.
+- [x] **0.2.4 Fix known drift defects found in forensics**:
+  - [x] Do not symlink instance `Steam/` runtime-state dir (exclude like CrashReporter); it must be per-instance.
+  - [x] Remove/quarantine stale non-symlink runtime copies (old `DayZServer_instance_*`) when base fingerprint changed.
+  - [x] Add `nasdara` to `STOCK_WORLD_NAMES` (`config/mission_registry.py:32`) + audit all other hardcoded stock-map lists (`map_parser.py`, preflight, wiki).
+  - [x] Add `-BEpath=battleye` to launch args (parity with working virgin start.sh).
+  - [x] Key-sync check at preflight: every mod key must exist in instance `keys/` when `verifySignatures=2` (currently silent — found `PwwN_GLOBAL.bikey` missing).
+  - [x] Auto-refresh stale `mod_integration.json` active-mod list against actual deployed mods; warn on orphans (`@1646187754` etc.).
+- [x] **0.2.5 Port-conflict detection at preflight** — probe game/query/steam ports before launch; if occupied (e.g. virgin control server on 2302), report exactly which PID holds it instead of failing silently.
+- [x] **0.2.6 SteamCMD discovery** — replace `workshop/api.py:239` hardcoded repo path with: config value → PATH lookup → known locations; validate the found `steamcmd.sh` is executable.
+- [ ] **0.2.7 Live verification with user present** *(2026-11-24: automated live boot PASSED — see status log; interactive GUI confirmation pending user)* — stop virgin control (or use spare ports), run DCM "Start in Terminal" on server1, capture the new launch log + RPT, confirm boot to "Mission loaded", then server2/3/4. Record result in Status log.
 - [ ] **0.2.8 Version-currency dashboard (small)** — Server Control header shows: base version/fingerprint date, per-instance: runtime up-to-date?, #drifted items, #missing keys, quick-skip eligible. Cheap, and it makes this whole failure class visible forever after.
 
 ---
@@ -130,4 +130,11 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 ## Status log
 
 - **2026-11-24** — Audit completed (C+). Plan file created. Phase 0 forensics done (findings in §0.1). No code changes yet.
+- **2026-11-24 (later)** — Pending work committed (51c424d9). **Phase 0 implemented** (items 0.2.1–0.2.6 + 0.2.4 sub-items):
+  - New modules: `server/version_fingerprint.py` (base fingerprint + RPT version parse + stale-copy detection), `server/launch_diagnostics.py` (launch recorder + failure-signature classifier), `server/drift_check.py` (DriftReport with fix ids: BASE_UPDATED / STALE_BINARY / SHARED_RUNTIME_STATE / BROKEN_SYMLINK / MISSING_RUNTIME_FILE / NEW_BASE_MAP / NO_BINARY), `server/port_key_check.py` (UDP port probe with PID attribution via `ss`/`netstat`; bikey collect/missing/sync).
+  - `dcm_deployed_manifest.json` bumped to **version 3** with `base_fingerprint_token`; `compute_quick_skip_status` never quick-skips across a base update (or for legacy v2 manifests).
+  - Preflight extended with drift + port + bikey checks; any drift finding force-invalidates quick-skip; pre-start hook offers one-click "Refresh from base server" (refresh removes stale binaries + shared `Steam/` symlinks, re-links base files incl. new stock maps, redeploys mods/keys, reconciles `mod_integration.json`, re-saves manifest with new fingerprint). Verified live on server1: detected BASE_UPDATED + STALE_BINARY(DayZServer_instance_1) + SHARED_RUNTIME_STATE, refreshed to zero findings.
+  - `Steam/` excluded from base symlinking (GUI linker); stale instance binary copies quarantined on fingerprint change; `nasdara` in `STOCK_WORLD_NAMES`; stock-map data folders auto-linked by content, not hardcoded name; `-BEpath=battleye` added to process-controller and generated start.sh launches; SteamCMD discovery = env `DCM_STEAMCMD_PATH` → PATH → known locations (hardcoded repo path removed).
+  - **0.2.7 automated portion**: real v1.30 boot of `DayZServer_instance_1` via ProcessController on spare ports (2302 held by foreign enfMain PID 3686775): launch telemetry log written (`logs/dcm_launch_1_*.log` incl. exact cmd + isolated env), fresh RPT `profiles/DayZServer_instance_1_2026-11-24_21-04-31.RPT` shows **Version 1.30.164289.70**, world loading, no fatal errors, no early exit. Test suite: 300+ passing.
+- **TODO next**: 0.2.7 interactive GUI pass with user; 0.2.8 version-currency dashboard; then PHASE 1.
 

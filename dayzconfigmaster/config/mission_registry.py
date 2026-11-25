@@ -28,8 +28,10 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 # DayZ maps that ship with the base dedicated server. These do not need an
-# external blank mission folder.
-STOCK_WORLD_NAMES = {"chernarusplus", "enoch", "sakhal"}
+# external blank mission folder. This is the *fallback* set only: prefer
+# ``detect_stock_worlds`` which reads the live base install, so new stock maps
+# (e.g. nasdara, added in DayZ 1.30) are recognized without a code change.
+STOCK_WORLD_NAMES = {"chernarusplus", "enoch", "sakhal", "nasdara"}
 
 # World-name prefixes that indicate a stock template even if the world token
 # differs by casing or has a ``dayz.`` prefix.
