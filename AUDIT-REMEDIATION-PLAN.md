@@ -60,13 +60,13 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 ---
 ## PHASE 1 — Safety hardening (audit §1) — P1
 
-- [ ] **1.1** Fix `restore_backup` in `backups/manager.py:172-181` and `scheduler/cron_scheduler.py:600-617`: require backup path to be an existing **directory contained in `backup_dir`** (copy guard pattern from `backups/instance_storage.py:150-154`) **before** `shutil.rmtree(dayz_server)`.
-- [ ] **1.2** One guarded destructive helper (`utils/safe_fs.py`): `safe_rmtree(path, must_be_under=...)`, `safe_restore(src, dst, backup_root=...)`; convert all 18 `shutil.rmtree` call sites; regression tests incl. traversal (`../../`) and file-as-backup cases.
-- [ ] **1.3** Retention purge: use backup **name timestamp**, not mtime (`cron_scheduler.py:549-563`, `manager.py` twin).
-- [ ] **1.4** Remove `/home/sysadmin` hardcoded paths: `gui/app.py:10927` (+ its `os.system` — use `subprocess.run(["xdg-open", ...])`), `workshop/api.py:239`; read from preferences.
-- [ ] **1.5** RCON: never default to `"rcon"` (`rcon/client.py:47`, `banlist/manager.py:303`); explicit error "RConPassword not set" instead.
-- [ ] **1.6** MCP server: mark experimental + Unix socket `0600` perms + loud startup warning; **or** delete (decide in 3.6).
-- [ ] **1.7** Commit the uncommitted ~1,900-line working set (incl. `mission_registry.py` + 2 new test files) as a coherent commit before any refactor touches `app.py`.
+- [x] **1.1** Fix `restore_backup` in `backups/manager.py:172-181` and `scheduler/cron_scheduler.py:600-617`: require backup path to be an existing **directory contained in `backup_dir`** (copy guard pattern from `backups/instance_storage.py:150-154`) **before** `shutil.rmtree(dayz_server)`.
+- [x] **1.2** One guarded destructive helper (`utils/safe_fs.py`): `safe_rmtree(path, must_be_under=...)`, `safe_restore(src, dst, backup_root=...)`; convert all 18 `shutil.rmtree` call sites; regression tests incl. traversal (`../../`) and file-as-backup cases.
+- [x] **1.3** Retention purge: use backup **name timestamp**, not mtime (`cron_scheduler.py:549-563`, `manager.py` twin).
+- [x] **1.4** Remove `/home/sysadmin` hardcoded paths: `gui/app.py:10927` (+ its `os.system` — use `subprocess.run(["xdg-open", ...])`), `workshop/api.py:239`; read from preferences.
+- [x] **1.5** RCON: never default to `"rcon"` (`rcon/client.py:47`, `banlist/manager.py:303`); explicit error "RConPassword not set" instead.
+- [x] **1.6** MCP server: marked experimental + Unix socket 0600 + startup warning *(fate still decided in 3.6)* + Unix socket `0600` perms + loud startup warning; **or** delete (decide in 3.6).
+- [x] **1.7** Commit the uncommitted ~1,900-line working set (incl. `mission_registry.py` + 2 new test files) as a coherent commit before any refactor touches `app.py`.
 
 ---
 
@@ -138,3 +138,12 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
   - **0.2.7 automated portion**: real v1.30 boot of `DayZServer_instance_1` via ProcessController on spare ports (2302 held by foreign enfMain PID 3686775): launch telemetry log written (`logs/dcm_launch_1_*.log` incl. exact cmd + isolated env), fresh RPT `profiles/DayZServer_instance_1_2026-11-24_21-04-31.RPT` shows **Version 1.30.164289.70**, world loading, no fatal errors, no early exit. Test suite: 300+ passing.
 - **TODO next**: 0.2.7 interactive GUI pass with user; 0.2.8 version-currency dashboard; then PHASE 1.
 
+- **2026-11-24 (Phase 1)** — Safety hardening complete (1.1–1.7):
+  - New `utils/safe_fs.py`: `assert_within` / `safe_rmtree` / `safe_restore` (resolved-path containment, symlink-safe, file-as-backup + self-nesting refusal) and `backup_name_timestamp` / `backup_age_reference`.
+  - All 18 `shutil.rmtree` call sites converted to guarded helpers (backups/manager, cron_scheduler, instance_storage, storage_backup, deployment, mission_registry, cli handler, 5 GUI sites). Repo-wide tests assert no raw rmtree, no hardcoded `/home/sysadmin`, no `os.system` remain.
+  - Both `restore_backup` twins + `restore_instance_storage` refuse traversal (`../../DayZServer`), file-as-backup and out-of-tree sources **before** touching the live install (live-fire checked against the real classes; install survives every attack).
+  - Retention purge (manager + cron_scheduler + storage_backup) keys off backup **name timestamp**, falling back to mtime only for non-timestamped names.
+  - Preferences window: backup-comparison path became a saved `DzlConfig` preference with an editor field; `os.system(xdg-open)` → `subprocess.Popen(["xdg-open", path])`. SteamCMD hardcoded path was already removed in Phase 0.
+  - RCon: `RConClient` raises `RConError` without a password; banlist reads RConPassword from cfg and skips kick when unset; GUI warns instead of silently using "rcon".
+  - MCP: package + Unix socket transport marked EXPERIMENTAL, socket chmod 0600, loud startup warning (fate decision remains in 3.6).
+  - 1.7 done as commit 51c424d9. Tests: +14 (`tests/test_safety_phase1.py`). Suite: 310 passing.
