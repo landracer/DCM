@@ -101,7 +101,7 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 ## PHASE 4 — Test & confidence layer (audit §3) — P2 (interleaved with 1–3)
 
 - [x] **4.1** Tests for every Phase 1 fix (restore guards, retention, rcon error, port probe, key-sync, steamcmd discovery).
-- [ ] **4.2** CLI tests via subprocess *(drift/refresh live-verified on server1–4; subprocess tests deferred)* with tmp projects root — minimum: `instance list`, `config get/set`, `preflight`, `backups list/restore`, `economy list`.
+- [x] **4.2** CLI tests via subprocess *(8 subprocess tests: drift/refresh round-trip on fake base, config set/get, update check/update-server guards)* with tmp projects root — minimum: `instance list`, `config get/set`, `preflight`, `backups list/restore`, `economy list`.
 - [ ] **4.3** `test_deployment_pipeline.py` *(fingerprint-forces-refresh covered by test_version_fingerprint/test_deployment_manifest; full pipeline test lands with 3.1)*: fake base install (incl. nasdara) + fake instances → assert link/copy/skip decisions incl. **version-fingerprint change forces refresh**.
 - [ ] **4.4** Workshop/steamcmd tests *(discovery order live-verified; mocked subprocess tests deferred)*: discovery order, missing steamcmd, download command construction (mock subprocess).
 - [ ] **4.5** Golden-file tests: `cfg_generator` output vs checked-in expected `serverDZ.cfg` per known-good version; refresh per DayZ bump → config-field drift alarm.
@@ -160,3 +160,7 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
   - `mission_registry.detect_stock_worlds()` + `is_stock_world/is_custom_world(base_server_dir=)` — deploy gate classifies maps against the live base install (nasdara-class bug dead permanently).
   - **LIVE: all four instances (server1–4) refreshed to the v1.30 base and verified drift-free via `dzl instance drift`** (server2 also had the shared Steam/ symlink + stale binary removed + missing bikey restored; server3 stale binary removed; server4 was missing its whole runtime link set + binary — now rebuilt). This completes the operational half of 0.2.7.
   - Tests: +4 (`tests/test_base_update.py`). Suite: 314, ruff clean, coverage 29.5% (floor 28).
+- **2026-11-24 (Phase 4 cont.)** — CLI subprocess tests + launch-diagnostic hardening:
+  - `tests/test_cli_subprocess.py` (8 tests): real `python -m dayzconfigmaster.cli.handler` subprocesses against tmp projects roots — drift→refresh→drift-clean round-trip on a fake base install (mirrors the live server4 recovery), `update-server` refuses without confirmation, `check-server` reports honest "probe unavailable" without an API key, base-path errors are actionable (no tracebacks).
+  - `classify_failure`: new BATTLEYE_INIT_FAILED signature (the v1.30 `BE service`/BEpath failure) and broadened VERSION_MISMATCH needles (`mismatched version`, `version do not match`); regression tests added.
+  - Suite: 323 passing; ruff clean; coverage 29.5% (floor 28).

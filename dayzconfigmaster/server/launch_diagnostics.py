@@ -111,6 +111,23 @@ FAILURE_SIGNATURES: List[Tuple[str, str, List[str]]] = [
             "wrong version",
             "version mismatch",
             "different version",
+            "mismatched version",
+            "version do not match",
+            "versions do not match",
+            "incompatible version",
+        ],
+    ),
+    (
+        "BATTLEYE_INIT_FAILED",
+        "BattlEye failed to initialize (bad -BEpath or missing battleye/ "
+        "folder). Ensure the instance has a battleye/ link to the base "
+        "install ('Refresh from base server' restores it) and that launches "
+        "pass -BEpath=battleye.",
+        [
+            "be service",
+            "battleye",
+            "becore",
+            "bepath",
         ],
     ),
     (

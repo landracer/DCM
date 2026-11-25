@@ -33,6 +33,15 @@ def test_classify_signature_and_world() -> None:
     assert classify_failure("No world with name 'livonia'").cause == "MISSING_WORLD"
 
 
+def test_classify_battleye_and_version() -> None:
+    be = classify_failure("BE service: cannot init BE, BEpath is invalid")
+    assert be.cause == "BATTLEYE_INIT_FAILED"
+    ver = classify_failure("Mismatched version, server refused connection")
+    assert ver.cause == "VERSION_MISMATCH"
+    ver2 = classify_failure("Game version do not match the server version")
+    assert ver2.cause == "VERSION_MISMATCH"
+
+
 def test_classify_unknown() -> None:
     diag = classify_failure("totally unrelated output")
     assert diag.cause == "UNKNOWN"
