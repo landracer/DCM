@@ -102,7 +102,7 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 
 - [x] **4.1** Tests for every Phase 1 fix (restore guards, retention, rcon error, port probe, key-sync, steamcmd discovery).
 - [x] **4.2** CLI tests via subprocess *(8 subprocess tests: drift/refresh round-trip on fake base, config set/get, update check/update-server guards)* with tmp projects root — minimum: `instance list`, `config get/set`, `preflight`, `backups list/restore`, `economy list`.
-- [ ] **4.3** `test_deployment_pipeline.py` *(fingerprint-forces-refresh covered by test_version_fingerprint/test_deployment_manifest; full pipeline test lands with 3.1)*: fake base install (incl. nasdara) + fake instances → assert link/copy/skip decisions incl. **version-fingerprint change forces refresh**.
+- [x] **4.3** `test_deployment_pipeline.py` *(lands with 3.1 — 9 headless tests)* + fingerprint-forces-refresh covered by test_version_fingerprint/test_deployment_manifest + CLI subprocess drift→refresh→clean round-trip in test_cli_subprocess.py.
 - [ ] **4.4** Workshop/steamcmd tests *(discovery order live-verified; mocked subprocess tests deferred)*: discovery order, missing steamcmd, download command construction (mock subprocess).
 - [ ] **4.5** Golden-file tests: `cfg_generator` output vs checked-in expected `serverDZ.cfg` per known-good version; refresh per DayZ bump → config-field drift alarm.
 - [ ] **4.6** Optional-but-valuable e2e smoke: with a real `DayZServer` binary, launch in terminal mode, 15s timeout, assert RPT reaches "Mission loaded", then kill. Skip in CI; run locally as `make smoke`.
