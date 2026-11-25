@@ -93,14 +93,52 @@ def normalize_world_name(world_name: str) -> str:
     return lower
 
 
-def is_stock_world(world_name: str) -> bool:
-    """Return True if *world_name* is one of the base-game stock maps."""
-    return normalize_world_name(world_name) in STOCK_WORLD_NAMES
+def detect_stock_worlds(base_server_dir) -> set:
+    """Return the stock world tokens present in a base server install.
+
+    Reads ``<base>/mpmissions/dayzOffline.*`` directly, so a stock map added
+    by a DayZ update (the 1.30 ``nasdara`` incident) is recognized without a
+    code change. Returns an empty set when the directory is missing.
+    """
+    from pathlib import Path
+
+    worlds = set()
+    mpmissions = Path(base_server_dir) / "mpmissions"
+    if not mpmissions.is_dir():
+        return worlds
+    try:
+        for item in mpmissions.iterdir():
+            if item.is_dir() and item.name.lower().startswith("dayzoffline."):
+                token = item.name.split(".", 1)[1].lower()
+                if token:
+                    worlds.add(token)
+    except OSError:
+        pass
+    return worlds
 
 
-def is_custom_world(world_name: str) -> bool:
-    """Return True if *world_name* is not a base-game stock map."""
-    return bool(world_name) and not is_stock_world(world_name)
+def is_stock_world(world_name: str, base_server_dir=None) -> bool:
+    """Return True if *world_name* is a base-game stock map.
+
+    When *base_server_dir* is given the live base install decides (auto-sync,
+    audit item 5.2); otherwise the built-in ``STOCK_WORLD_NAMES`` fallback set
+    is used.
+    """
+    token = normalize_world_name(world_name)
+    if base_server_dir is not None:
+        detected = detect_stock_worlds(base_server_dir)
+        if detected:
+            return token in detected
+    return token in STOCK_WORLD_NAMES
+
+
+def is_custom_world(world_name: str, base_server_dir=None) -> bool:
+    """Return True if *world_name* is not a base-game stock map.
+
+    Pass *base_server_dir* to classify against the live base install
+    (recommended in deploy paths; audit item 5.2).
+    """
+    return bool(world_name) and not is_stock_world(world_name, base_server_dir=base_server_dir)
 
 
 def validate_blank_mission_source(source_path: Path) -> Tuple[bool, List[str]]:

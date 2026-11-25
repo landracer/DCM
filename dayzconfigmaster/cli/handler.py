@@ -49,8 +49,28 @@ class CLIHandler:
     """
 
     def __init__(self, projects_root: str = None):
-        self.projects_root = Path(projects_root or ".")
+        self.projects_root = Path(self._resolve_projects_root(projects_root))
         self._setup_argparse()
+
+    @staticmethod
+    def _resolve_projects_root(projects_root: str = None) -> str:
+        """Projects root: explicit arg/env -> setup-wizard settings -> cwd."""
+        if projects_root and projects_root not in ("", "."):
+            return projects_root
+        env = os.environ.get("DZL_PROJECTS_ROOT", "").strip()
+        if env:
+            return env
+        try:
+            default = Path.home() / "Documents" / "DayZProjects"
+            from dayzconfigmaster.setup.wizard import SetupWizard
+
+            settings = SetupWizard(str(default)).get_settings()
+            value = settings.get("projects_root")
+            if value:
+                return str(value)
+        except Exception:
+            pass
+        return projects_root or "."
 
     def _setup_argparse(self):
         """Set up argument parser with all subcommands."""
@@ -205,6 +225,14 @@ class CLIHandler:
 
         # instance list
         instance_list = instance_subparsers.add_parser('list', help='List all instances')
+
+        # instance drift / refresh (audit 0.2.3)
+        instance_drift = instance_subparsers.add_parser('drift', help='Check an instance for base-server drift')
+        instance_drift.add_argument('-i', '--instance-id', type=int, required=True, help='Instance id')
+        instance_drift.add_argument('--base-dir', default=None, help='Base DayZServer path (default: config dayz_path)')
+        instance_refresh = instance_subparsers.add_parser('refresh', help='Refresh an instance from the base server (never touches profiles/missions)')
+        instance_refresh.add_argument('-i', '--instance-id', type=int, required=True, help='Instance id')
+        instance_refresh.add_argument('--base-dir', default=None, help='Base DayZServer path (default: config dayz_path)')
 
         # ========== PRESET COMMANDS (4) ==========
         preset_parser = subparsers.add_parser('preset', help='Preset management')
@@ -403,6 +431,13 @@ class CLIHandler:
         update_subparsers = update_parser.add_subparsers(dest='action')
 
         # update check
+        # dzl update check-server / update-server (audit 5.4)
+        update_check_server = update_subparsers.add_parser('check-server', help='Check for a DayZ dedicated server (app 221100) update')
+        update_check_server.add_argument('--base-dir', default=None, help='Base DayZServer path (default: config dayz_path)')
+        update_server = update_subparsers.add_parser('update-server', help='Run steamcmd app_update 221100 against the base install (explicit user action)')
+        update_server.add_argument('--base-dir', default=None, help='Base DayZServer path (default: config dayz_path)')
+        update_server.add_argument('--yes', action='store_true', help='Skip the confirmation prompt')
+
         update_check = update_subparsers.add_parser('check', help='Check for updates')
         update_check.add_argument('--json', action='store_true', help='Output as JSON')
 
@@ -427,6 +462,11 @@ class CLIHandler:
             Exit code (0 for success, non-zero for error)
         """
         parsed = self.parse_args(args)
+
+        # Honor an explicit -r/--root override for handler logic too.
+        root_override = str(getattr(parsed, "root", "") or "")
+        if root_override and root_override not in ("", ".") and Path(root_override) != self.projects_root:
+            self.projects_root = Path(root_override)
 
         if not parsed.command:
             self.parser.print_help()
@@ -678,6 +718,172 @@ class CLIHandler:
 
         return False
 
+    def _resolve_base_server_dir(self, explicit: str = "") -> Optional[Path]:
+        """Base DayZServer dir: --base-dir arg, then projects config, else None."""
+        if explicit:
+            return Path(explicit)
+        try:
+            from dayzconfigmaster.config.dzl_config import DzlConfig
+
+            value = DzlConfig(str(self.projects_root)).get("dayz_path", "")
+            if value:
+                return Path(str(value))
+        except Exception:
+            pass
+        return None
+
+    def _cli_instance_root(self, instance_id: int) -> Optional[Path]:
+        """Resolve an instance root folder for the CLI drift/refresh commands."""
+        candidate = Path(self.projects_root) / "instances" / f"server{instance_id}"
+        if candidate.is_dir():
+            return candidate
+        instances_dir = Path(self.projects_root) / "instances"
+        if instances_dir.is_dir():
+            for entry in sorted(instances_dir.iterdir()):
+                if entry.is_dir() and any(entry.glob(f"serverDZ_{instance_id}.cfg")):
+                    return entry
+        return None
+
+    def _handle_instance_drift_refresh(self, action: str, args: argparse.Namespace) -> bool:
+        """CLI for base-drift check / refresh (audit items 0.2.3 + 5.4)."""
+        from dayzconfigmaster.config.deployment_manifest import DeploymentManifestManager
+        from dayzconfigmaster.server.deployment import _relative_symlink
+        from dayzconfigmaster.server.drift_check import check_instance_drift
+        from dayzconfigmaster.server.version_fingerprint import (
+            compute_base_fingerprint,
+            latest_rpt_version,
+            stale_instance_binaries,
+        )
+
+        base_dir = self._resolve_base_server_dir(getattr(args, "base_dir", "") or "")
+        if base_dir is None or not base_dir.is_dir():
+            print("Base DayZServer path not configured (set dayz_path or pass --base-dir)")
+            return False
+
+        instance_root = self._cli_instance_root(args.instance_id)
+        if instance_root is None:
+            print(f"Instance {args.instance_id} root folder not found under {self.projects_root}/instances")
+            return False
+
+        def _report():
+            saved = DeploymentManifestManager(instance_root).load()
+            token = saved.base_fingerprint_token if saved else ""
+            return check_instance_drift(instance_root, base_dir, manifest_fingerprint_token=token)
+
+        if action == "drift":
+            report = _report()
+            if not report.has_drift:
+                print(f"Instance {args.instance_id}: no drift (base {base_dir})")
+                return True
+            print(f"Instance {args.instance_id} drift vs {base_dir}:")
+            for line in report.summary_lines():
+                print("  " + line)
+            return not report.has_errors
+
+        # action == 'refresh': safe subset with no GUI deployment options.
+        # Never touches profiles/, mpmissions/, players.db, storage.
+        print(f"Refreshing instance {args.instance_id} from {base_dir} ...")
+        changed = 0
+        for stale in stale_instance_binaries(instance_root, base_dir):
+            try:
+                stale.unlink()
+                print(f"  removed stale binary copy: {stale.name}")
+                changed += 1
+            except OSError as exc:
+                print(f"  could not remove {stale.name}: {exc}")
+        # Ensure the instance-unique binary copies exist (fresh base copies).
+        import shutil
+
+        for exe_name in ("DayZServer", "DayZServer_x64", "DayZDiag", "DayZDiag_x64"):
+            src_exe = base_dir / exe_name
+            if not src_exe.is_file():
+                continue
+            is_diag = "Diag" in exe_name
+            suffix = "DayZDiag_instance_" if is_diag else "DayZServer_instance_"
+            dest_name = suffix + str(args.instance_id)
+            if (instance_root / dest_name).exists():
+                continue
+            try:
+                shutil.copy2(src_exe, instance_root / dest_name)
+                (instance_root / dest_name).chmod(0o755)
+                print("  copied instance binary: " + dest_name)
+                changed += 1
+            except OSError as exc:
+                print("  could not copy instance binary " + dest_name + ": " + str(exc))
+            break
+
+        steam_link = instance_root / "Steam"
+        if steam_link.is_symlink():
+            try:
+                steam_link.unlink()
+                print("  removed shared 'Steam' runtime symlink")
+                changed += 1
+            except OSError as exc:
+                print(f"  could not remove shared Steam symlink: {exc}")
+
+        required = {"dayz.gproj", "dayzsetting.xml", "steam_appid.txt",
+                    "addons", "dta", "battleye", "libsteam_api.so", "steamclient.so"}
+        for name in sorted(required):
+            src = base_dir / name
+            dst = instance_root / name
+            if not src.exists() or dst.exists() or dst.is_symlink():
+                continue
+            try:
+                _relative_symlink(src, dst)
+                print(f"  linked {name}")
+                changed += 1
+            except OSError as exc:
+                print(f"  could not link {name}: {exc}")
+
+        # New stock maps (e.g. nasdara) present in base but not the instance.
+        try:
+            for item in base_dir.iterdir():
+                if item.is_dir() and (item / "data").is_dir():
+                    dst = instance_root / item.name
+                    if not dst.exists():
+                        try:
+                            _relative_symlink(item, dst)
+                            print(f"  linked new stock map folder: {item.name}")
+                            changed += 1
+                        except OSError:
+                            pass
+        except OSError:
+            pass
+
+        # Re-fingerprint the manifest so quick-skip/preflight see the refresh.
+        saved = DeploymentManifestManager(instance_root).load()
+        if saved is not None:
+            version = latest_rpt_version(base_dir / "profiles") or ""
+            saved.base_fingerprint_token = compute_base_fingerprint(
+                base_dir, version=version
+            ).token
+            DeploymentManifestManager(instance_root).save(saved)
+            print("  manifest re-fingerprinted")
+
+        # Re-copy missing bikeys (audit 0.2.4 key sync).
+        try:
+            from dayzconfigmaster.server.port_key_check import sync_mod_keys
+
+            mod_paths = list(saved.mods_str.split(";")) if saved and saved.mods_str else []
+            if mod_paths:
+                result = sync_mod_keys(instance_root, mod_paths)
+                if result["copied"]:
+                    print(f"  copied {len(result['copied'])} missing bikey(s)")
+                    changed += 1
+                if result["missing"]:
+                    print(f"  WARNING still missing keys: {', '.join(result['missing'])}")
+        except Exception as exc:
+            print(f"  key sync skipped: {exc}")
+
+        report = _report()
+        if report.has_errors:
+            print("refresh finished but errors remain:")
+            for line in report.summary_lines():
+                print("  " + line)
+            return False
+        print(f"refresh complete ({changed} change(s)); instance is clean")
+        return True
+
     def _handle_instance(self, args: argparse.Namespace) -> bool:
         """Handle instance subcommands."""
         from dayzconfigmaster.server.instance_manager import InstanceManager
@@ -685,6 +891,9 @@ class CLIHandler:
         manager = InstanceManager(str(self.projects_root))
 
         action = getattr(args, 'action', '')
+
+        if action in ('drift', 'refresh'):
+            return self._handle_instance_drift_refresh(action, args)
 
         if action == 'create':
             success, message = manager.create_instance(
@@ -1305,6 +1514,57 @@ class CLIHandler:
             manager = UpdateManager()
 
             action = getattr(args, 'action', '')
+
+            if action == 'check-server':
+                from dayzconfigmaster.server.base_update import check_base_update
+
+                base_dir = self._resolve_base_server_dir(getattr(args, 'base_dir', '') or '')
+                if base_dir is None or not base_dir.is_dir():
+                    print("Base DayZServer path not configured (set dayz_path or pass --base-dir)")
+                    return False
+                api_key = ""
+                try:
+                    from dayzconfigmaster.config.dzl_config import DzlConfig
+
+                    api_key = str(DzlConfig(str(self.projects_root)).get("steam_api_key", "") or "")
+                except Exception:
+                    api_key = ""
+                status = check_base_update(base_dir, steam_api_key=api_key)
+                print(status.summary())
+                if status.probe_ok and status.update_available:
+                    print("Run: dzl update update-server  (instances refresh separately, with confirmation)")
+                return True
+
+            if action == 'update-server':
+                from dayzconfigmaster.server.base_update import (
+                    drifted_instances_after_update,
+                    update_base_server,
+                )
+
+                base_dir = self._resolve_base_server_dir(getattr(args, 'base_dir', '') or '')
+                if base_dir is None or not base_dir.is_dir():
+                    print("Base DayZServer path not configured (set dayz_path or pass --base-dir)")
+                    return False
+                if not getattr(args, 'yes', False):
+                    answer = input("Update base server at " + str(base_dir) + " via steamcmd? [y/N] ")
+                    if answer.strip().lower() not in ("y", "yes"):
+                        print("aborted")
+                        return False
+                result = update_base_server(base_dir)
+                print(result.message + ((" (build " + result.buildid + ")") if result.buildid else ""))
+                if not result.success:
+                    if result.output_tail:
+                        print(result.output_tail)
+                    return False
+                instances_root = Path(self.projects_root) / "instances"
+                drifted = drifted_instances_after_update(instances_root, base_dir)
+                if drifted:
+                    print(str(len(drifted)) + " instance(s) now drifted; refresh each with: dzl instance refresh -i <id>")
+                    for entry in drifted:
+                        print("  " + entry["instance_root"] + ": " + ", ".join(entry["findings"]))
+                else:
+                    print("no instances drifted (nothing to refresh)")
+                return True
 
             if action == 'check':
                 # Get current version

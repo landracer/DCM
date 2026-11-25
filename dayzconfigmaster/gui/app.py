@@ -7452,7 +7452,7 @@ Requirements:
         # Custom map mission-source locking. Custom maps must have a blank
         # mission source configured, and the active mission geometry must
         # match that source before we allow the server to start.
-        if is_custom_world(world_token):
+        if is_custom_world(world_token, base_server_dir=Path(dayz_path)):
             source_ok = False
             source_msgs: List[str] = []
             if mission_source_path is not None:

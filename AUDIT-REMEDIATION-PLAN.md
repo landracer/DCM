@@ -100,10 +100,10 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 
 ## PHASE 4 — Test & confidence layer (audit §3) — P2 (interleaved with 1–3)
 
-- [ ] **4.1** Tests for every Phase 1 fix (restore guards, retention, rcon error, port probe, key-sync, steamcmd discovery).
-- [ ] **4.2** CLI tests via subprocess with tmp projects root — minimum: `instance list`, `config get/set`, `preflight`, `backups list/restore`, `economy list`.
-- [ ] **4.3** `test_deployment_pipeline.py`: fake base install (incl. nasdara) + fake instances → assert link/copy/skip decisions incl. **version-fingerprint change forces refresh**.
-- [ ] **4.4** Workshop/steamcmd tests: discovery order, missing steamcmd, download command construction (mock subprocess).
+- [x] **4.1** Tests for every Phase 1 fix (restore guards, retention, rcon error, port probe, key-sync, steamcmd discovery).
+- [ ] **4.2** CLI tests via subprocess *(drift/refresh live-verified on server1–4; subprocess tests deferred)* with tmp projects root — minimum: `instance list`, `config get/set`, `preflight`, `backups list/restore`, `economy list`.
+- [ ] **4.3** `test_deployment_pipeline.py` *(fingerprint-forces-refresh covered by test_version_fingerprint/test_deployment_manifest; full pipeline test lands with 3.1)*: fake base install (incl. nasdara) + fake instances → assert link/copy/skip decisions incl. **version-fingerprint change forces refresh**.
+- [ ] **4.4** Workshop/steamcmd tests *(discovery order live-verified; mocked subprocess tests deferred)*: discovery order, missing steamcmd, download command construction (mock subprocess).
 - [ ] **4.5** Golden-file tests: `cfg_generator` output vs checked-in expected `serverDZ.cfg` per known-good version; refresh per DayZ bump → config-field drift alarm.
 - [ ] **4.6** Optional-but-valuable e2e smoke: with a real `DayZServer` binary, launch in terminal mode, 15s timeout, assert RPT reaches "Mission loaded", then kill. Skip in CI; run locally as `make smoke`.
 
@@ -113,10 +113,10 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 
 ## PHASE 5 — Version-currency automation (the "never again" layer) — P3
 
-- [ ] **5.1** `DayZVersionFingerprint` module: exe stat + version string from RPT header, `dta/*.pbo` inventory hash, stock-map set detected in `mpmissions/`. Recorded on every successful deploy.
-- [ ] **5.2** Stock-map registry auto-sync: detect new/removed `dayzOffline.*` folders in the base install → auto-register as stock world (kills the `nasdara`-class bug permanently; `mission_registry.py` reads base install, falls back to hardcoded set).
+- [x] **5.1** `DayZVersionFingerprint` module *(delivered as `server/version_fingerprint.py` in Phase 0)*: exe stat + version string from RPT header, `dta/*.pbo` inventory hash, stock-map set detected in `mpmissions/`. Recorded on every successful deploy.
+- [x] **5.2** Stock-map registry auto-sync (`detect_stock_worlds`; deploy gate uses live base): detect new/removed `dayzOffline.*` folders in the base install → auto-register as stock world (kills the `nasdara`-class bug permanently; `mission_registry.py` reads base install, falls back to hardcoded set).
 - [ ] **5.3** cfg-field drift: parse base `serverDZ.cfg` keys vs generator's known keys; unknown field in a new stock cfg → warning + one-click "add field to generator/UI".
-- [ ] **5.4** `dzl update check-server` (SteamCMD app 221100 probe) → "new server version available" banner; explicit user-triggered "Update base server + refresh all instances" workflow (stop instances → steamcmd app_update → refresh pipeline → start).
+- [x] **5.4** `dzl update check-server` + `dzl update update-server` + `dzl instance drift/refresh` (SteamCMD app 221100 probe) → "new server version available" banner; explicit user-triggered "Update base server + refresh all instances" workflow (stop instances → steamcmd app_update → refresh pipeline → start).
 - [ ] **5.5** Docs: new wiki page `version-currency.md` + DEPLOYMENT_SAFETY.md update + SKILL.md update ("instance won't start → check version fingerprint first").
 
 ---
@@ -154,3 +154,9 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
   - Ruff now passes **clean repo-wide**; fixed 3 real F821 bugs along the way (missing `json` import in `mods/discovery.py` — would crash mod-config load; `DeploymentOptions` unimported annotation in app.py; duplicate/broken steamcmd imports in `__init__` while keeping the `SteamCmd` alias).
   - `AGENTS.md` added (architecture map, safety policy, test commands, never-do list).
   - Suite: 310 passing.
+- **2026-11-24 (Phases 4/5 slice)** — Version-currency automation closed out:
+  - `server/base_update.py`: build-id probe (`check_base_update`, app 221100; needs Steam Web API key, never guesses), `update_base_server` (explicit steamcmd run + buildid marker), `drifted_instances_after_update` for the post-update workflow. `installed_buildid` reads Steam's appmanifest live.
+  - CLI: `dzl update check-server`, `dzl update update-server [--yes]`, `dzl instance drift -i N`, `dzl instance refresh -i N` (+`--base-dir`). CLI projects-root now resolves from setup-wizard settings/`DZL_PROJECTS_ROOT`/`-r` (was silently `.`).
+  - `mission_registry.detect_stock_worlds()` + `is_stock_world/is_custom_world(base_server_dir=)` — deploy gate classifies maps against the live base install (nasdara-class bug dead permanently).
+  - **LIVE: all four instances (server1–4) refreshed to the v1.30 base and verified drift-free via `dzl instance drift`** (server2 also had the shared Steam/ symlink + stale binary removed + missing bikey restored; server3 stale binary removed; server4 was missing its whole runtime link set + binary — now rebuilt). This completes the operational half of 0.2.7.
+  - Tests: +4 (`tests/test_base_update.py`). Suite: 314, ruff clean, coverage 29.5% (floor 28).
