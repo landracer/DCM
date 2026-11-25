@@ -11,11 +11,14 @@ Features:
 - Automatic cleanup of old backups
 """
 
+import logging
 import os
 import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional, Tuple, Dict
+
+logger = logging.getLogger(__name__)
 
 
 class InstanceStorageInfo:
@@ -131,10 +134,10 @@ class BackupManager:
 
                     if age < cutoff_date:
                         safe_rmtree(backup_path, self.backup_dir, label="backup purge")
-                        print(f"Removed old backup: {backup_path.name}")
+                        logger.info("Removed old backup: {backup_path.name}")
                         
                 except Exception as e:
-                    print(f"Error checking backup {backup_path}: {e}")
+                    logger.error("Error checking backup {backup_path}: {e}")
     
     def list_backups(self) -> List[Path]:
         """List all available backups."""

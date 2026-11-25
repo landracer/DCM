@@ -14,9 +14,12 @@ This provides the same functionality as dayz-labs Profiles.ResolveActive:
 - Automatic merge with proper precedence (instance overrides global)
 """
 
+import logging
 import json
 from pathlib import Path
 from typing import Dict, Any, Optional, List
+
+logger = logging.getLogger(__name__)
 
 
 class DzlConfig:
@@ -88,7 +91,7 @@ class DzlConfig:
             with open(self.global_config_path, 'r') as f:
                 self._global_config = json.load(f)
         except (json.JSONDecodeError, IOError) as e:
-            print(f"Warning: Could not load global config: {e}")
+            logger.info("Warning: Could not load global config: {e}")
             self._global_config = {}
     
     def get_global_defaults(self) -> Dict[str, Any]:
@@ -130,7 +133,7 @@ class DzlConfig:
             with open(instance_path, 'r') as f:
                 return json.load(f)
         except (json.JSONDecodeError, IOError) as e:
-            print(f"Warning: Could not load instance config {instance_name}: {e}")
+            logger.info("Warning: Could not load instance config {instance_name}: {e}")
             return None
     
     def resolve_active(self, instance_name: Optional[str] = None) -> Dict[str, Any]:
@@ -202,7 +205,7 @@ class DzlConfig:
             
             return True
         except IOError as e:
-            print(f"Error saving global config: {e}")
+            logger.error("Error saving global config: {e}")
             return False
     
     def update_instance_settings(
@@ -234,7 +237,7 @@ class DzlConfig:
             
             return True
         except IOError as e:
-            print(f"Error saving instance config: {e}")
+            logger.error("Error saving instance config: {e}")
             return False
     
     def delete_instance_settings(self, instance_name: str) -> bool:
@@ -254,7 +257,7 @@ class DzlConfig:
                 instance_path.unlink()
             return True
         except IOError as e:
-            print(f"Error deleting instance config: {e}")
+            logger.error("Error deleting instance config: {e}")
             return False
     
     def list_instances(self) -> List[str]:

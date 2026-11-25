@@ -6,6 +6,7 @@ Phase 1: Read appworkshop_<AppID>.acf file to get local workshop items
 Phase 2: Batch-query Steam API for titles, authors, tags
 """
 
+import logging
 import json
 import re
 import os
@@ -15,6 +16,8 @@ from datetime import datetime
 from dataclasses import dataclass, asdict
 
 from .api import SteamWorkshopAPI
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -315,7 +318,7 @@ class LocalWorkshopMetadataParser:
                     conn.close()
                     
         except Exception as e:
-            print(f"Steam API error: {e}")
+            logger.error("Steam API error: {e}")
             all_results = []
         
         # Create mapping by workshop ID

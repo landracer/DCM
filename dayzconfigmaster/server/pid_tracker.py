@@ -14,12 +14,15 @@ Prevents recycled PID confusion by:
 - Cleaning up stale entries automatically
 """
 
+import logging
 import json
 import os
 import time
 import signal
 from pathlib import Path
 from typing import Dict, Any, Optional, List
+
+logger = logging.getLogger(__name__)
 
 
 class PIDEntry:
@@ -156,7 +159,7 @@ class PIDTracker:
             
             return True
         except IOError as e:
-            print(f"Error saving PID entry: {e}")
+            logger.error("Error saving PID entry: {e}")
             return False
     
     def get(self, name: str) -> Optional[PIDEntry]:
@@ -199,7 +202,7 @@ class PIDTracker:
             return entry
             
         except (json.JSONDecodeError, IOError) as e:
-            print(f"Error loading PID entry: {e}")
+            logger.error("Error loading PID entry: {e}")
             return None
     
     def _is_pid_active(self, pid: int) -> bool:
@@ -320,7 +323,7 @@ class PIDTracker:
             
             return True
         except IOError as e:
-            print(f"Error clearing PID entry: {e}")
+            logger.error("Error clearing PID entry: {e}")
             return False
     
     def clear_all(self) -> int:

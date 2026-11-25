@@ -12,6 +12,7 @@ Supports scheduling of:
 - And more custom events
 """
 
+import logging
 import re
 import threading
 import time
@@ -20,6 +21,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Any
 from dataclasses import dataclass, field
+
+logger = logging.getLogger(__name__)
 
 # CRON expression parts: minute hour day month weekday
 CRON_PATTERN = re.compile(
@@ -124,7 +127,7 @@ class EventScheduler:
                         self._events.append(event)
                         
             except Exception as e:
-                print(f"Error loading events: {e}")
+                logger.error("Error loading events: {e}")
         
         # Calculate next run times
         self._calculate_next_runs()
@@ -139,7 +142,7 @@ class EventScheduler:
             # Validate CRON expression
             cron = data.get('cron', '')
             if not self._validate_cron(cron):
-                print(f"Invalid CRON expression: {cron}")
+                logger.error("Invalid CRON expression: {cron}")
                 return None
             
             params = data.get('params', [])
@@ -155,7 +158,7 @@ class EventScheduler:
                 run_count=data.get('run_count', 0)
             )
         except Exception as e:
-            print(f"Error creating event: {e}")
+            logger.error("Error creating event: {e}")
             return None
     
     def save_events(self, config_path: Optional[str] = None) -> bool:
@@ -191,7 +194,7 @@ class EventScheduler:
                 
             return True
         except Exception as e:
-            print(f"Error saving events: {e}")
+            logger.error("Error saving events: {e}")
             return False
     
     def _validate_cron(self, cron: str) -> bool:
@@ -454,7 +457,7 @@ class EventScheduler:
                 self._stop_event.wait(self.check_interval)
                 
             except Exception as e:
-                print(f"Scheduler error: {e}")
+                logger.error("Scheduler error: {e}")
                 import traceback
                 traceback.print_exc()
     
@@ -465,11 +468,11 @@ class EventScheduler:
         if callback:
             try:
                 callback(event)
-                print(f"Executed event: {event.name} (type: {event.event_type.value})")
+                logger.info("Executed event: {event.name} (type: {event.event_type.value})")
             except Exception as e:
-                print(f"Error executing event {event.name}: {e}")
+                logger.error("Error executing event {event.name}: {e}")
         else:
-            print(f"No callback registered for event type: {event.event_type.value}")
+            logger.info("No callback registered for event type: {event.event_type.value}")
 
 
 class BackupManager:
@@ -561,10 +564,10 @@ class BackupManager:
 
                     if age < cutoff_date:
                         safe_rmtree(backup_path, self.backup_dir, label="backup purge")
-                        print(f"Removed old backup: {backup_path.name}")
+                        logger.info("Removed old backup: {backup_path.name}")
                         
                 except Exception as e:
-                    print(f"Error checking backup {backup_path}: {e}")
+                    logger.error("Error checking backup {backup_path}: {e}")
     
     def list_backups(self) -> List[Path]:
         """List all available backups."""

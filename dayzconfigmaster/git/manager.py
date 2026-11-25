@@ -10,9 +10,12 @@ Git manager for DayZConfigMaster.
 Uses GitPython library to provide Git integration.
 """
 
+import logging
 import os
 from pathlib import Path
 from typing import Dict, List, Optional, Any
+
+logger = logging.getLogger(__name__)
 
 
 class GitManager:
@@ -40,11 +43,11 @@ class GitManager:
             return git.Repo(repo_path)
         
         except ImportError:
-            print("GitPython not installed. Install with: pip install GitPython")
+            logger.info("GitPython not installed. Install with: pip install GitPython")
             return None
         
         except Exception as e:
-            print(f"Error getting repo for {mod_name}: {e}")
+            logger.error("Error getting repo for {mod_name}: {e}")
             return None
     
     def init(self, mod_name: str) -> tuple:
@@ -248,7 +251,7 @@ Thumbs.db
             return [b.name for b in repo.branches]
         
         except Exception as e:
-            print(f"Error listing branches: {e}")
+            logger.error("Error listing branches: {e}")
             return []
     def publish_repo(self, mod_name: str, github_owner: str, repo_name: str,
                      private: bool = False, description: Optional[str] = None) -> tuple:

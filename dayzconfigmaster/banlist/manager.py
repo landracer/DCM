@@ -11,10 +11,13 @@ Features:
 - Real-time player monitoring via RCon
 """
 
+import logging
 import json
 from pathlib import Path
 from datetime import datetime, timedelta
 from typing import List, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 
 class BanEntry:
@@ -150,7 +153,7 @@ class BanListManager:
                 
                 return len(self._bans)
             except Exception as e:
-                print(f"Error loading bans: {e}")
+                logger.error("Error loading bans: {e}")
         
         # Also try to read from serverDZ.cfg if it exists
         if self.config_path.exists():
@@ -184,7 +187,7 @@ class BanListManager:
             
             return True
         except Exception as e:
-            print(f"Error saving bans: {e}")
+            logger.error("Error saving bans: {e}")
             return False
     
     def add_ban(

@@ -11,6 +11,7 @@ Provides Discord integration for:
 - Player list queries
 """
 
+import logging
 import threading
 from datetime import datetime
 from enum import Enum
@@ -18,6 +19,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Callable
 
 import asyncio
+
+logger = logging.getLogger(__name__)
 
 
 class UserLevel(Enum):
@@ -204,7 +207,7 @@ class DiscordBot:
         
         @self._client.event
         async def on_ready():
-            print(f'Discord bot logged in as {self._client.user}')
+            logger.info('Discord bot logged in as {self._client.user}')
         
         @self._client.event
         async def on_message(message):
@@ -214,7 +217,7 @@ class DiscordBot:
         try:
             await self._client.start(self.token)
         except discord.LoginFailure:
-            print("Failed to log in: Invalid token")
+            logger.error("Failed to log in: Invalid token")
     
     async def _handle_message(self, message: discord.Message):
         """Handle an incoming Discord message."""
@@ -271,7 +274,7 @@ class DiscordBot:
                 await message.channel.send(f"Unknown command: {command}")
         
         except Exception as e:
-            print(f"Command error: {e}")
+            logger.error("Command error: {e}")
             await message.channel.send(f"Error executing command: {str(e)}")
     
     async def _cmd_status(self, message: discord.Message, admin: AdminUser):

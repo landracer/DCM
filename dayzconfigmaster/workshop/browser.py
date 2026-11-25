@@ -13,10 +13,13 @@ Uses:
 - Steam Web API search with optional API key
 """
 
+import logging
 import urllib.parse
 import requests
 from pathlib import Path
 from typing import Dict, List, Optional, Any
+
+logger = logging.getLogger(__name__)
 
 
 class WorkshopItem:
@@ -119,7 +122,7 @@ class WorkshopBrowser:
             return True, items
         
         except Exception as e:
-            print(f"Browse error: {e}")
+            logger.error("Browse error: {e}")
             return False, []
     
     def _parse_browse_page(self, html: str) -> List[WorkshopItem]:
@@ -192,7 +195,7 @@ class WorkshopBrowser:
             )
         
         except Exception as e:
-            print(f"Get details error: {e}")
+            logger.error("Get details error: {e}")
             return None
     
     def subscribe(self, item_id: str) -> tuple:
@@ -294,5 +297,5 @@ class WorkshopBrowser:
             return True, items
         
         except Exception as e:
-            print(f"Search error: {e}")
+            logger.error("Search error: {e}")
             return False, []

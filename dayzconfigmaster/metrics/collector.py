@@ -11,12 +11,15 @@ Monitors:
 - Process statistics
 """
 
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Callable
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -106,7 +109,7 @@ class MetricsCollector:
                 self._collect_once()
                 time.sleep(self.interval)
             except Exception as e:
-                print(f"Metrics collection error: {e}")
+                logger.error("Metrics collection error: {e}")
     
     def _collect_once(self) -> MetricsData:
         """Collect a single metrics snapshot."""
@@ -159,7 +162,7 @@ class MetricsCollector:
                 try:
                     callback(metrics)
                 except Exception as e:
-                    print(f"Callback error: {e}")
+                    logger.error("Callback error: {e}")
         
         return metrics
     
@@ -297,7 +300,7 @@ class ProcessMetricsCollector:
         except (ImportError, psutil.NoSuchProcess):
             return None
         except Exception as e:
-            print(f"Process metrics error: {e}")
+            logger.error("Process metrics error: {e}")
             return None
     
     def find_by_name(self, name: str) -> Optional[int]:

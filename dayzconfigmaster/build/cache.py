@@ -14,10 +14,13 @@ Features:
 - Automatic cache invalidation on source changes
 """
 
+import logging
 import hashlib
 import json
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Set
+
+logger = logging.getLogger(__name__)
 
 
 class BuildCache:
@@ -69,7 +72,7 @@ class BuildCache:
             
             # Validate cache version
             if data.get("cache_version") != self.CACHE_VERSION:
-                print(f"Cache version mismatch: expected {self.CACHE_VERSION}, got {data.get('cache_version')}")
+                logger.info("Cache version mismatch: expected {self.CACHE_VERSION}, got {data.get('cache_version')}")
                 self.entries = {
                     "cache_version": self.CACHE_VERSION,
                     "last_updated": 0.0,
@@ -79,7 +82,7 @@ class BuildCache:
             
             self.entries = data
         except (json.JSONDecodeError, IOError) as e:
-            print(f"Warning: Could not load build cache: {e}")
+            logger.info("Warning: Could not load build cache: {e}")
             self.entries = {
                 "cache_version": self.CACHE_VERSION,
                 "last_updated": 0.0,
@@ -95,7 +98,7 @@ class BuildCache:
             with open(self.cache_file, 'w') as f:
                 json.dump(self.entries, f, indent=2)
         except IOError as e:
-            print(f"Error saving build cache: {e}")
+            logger.error("Error saving build cache: {e}")
     
     def _calculate_file_hash(self, file_path: Path) -> str:
         """
@@ -116,7 +119,7 @@ class BuildCache:
             
             return sha256.hexdigest()
         except (IOError, OSError) as e:
-            print(f"Warning: Could not hash file {file_path}: {e}")
+            logger.info("Warning: Could not hash file {file_path}: {e}")
             return ""
     
     def _calculate_dir_hash(self, dir_path: Path) -> Dict[str, str]:

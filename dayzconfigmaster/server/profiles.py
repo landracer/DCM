@@ -11,9 +11,12 @@ Profiles are named snapshots of server configuration that can be
 quickly switched between.
 """
 
+import logging
 import json
 from pathlib import Path
 from typing import Dict, List, Optional, Any
+
+logger = logging.getLogger(__name__)
 
 
 class ProfileManager:
@@ -88,7 +91,7 @@ class ProfileManager:
         except FileNotFoundError:
             return None
         except Exception as e:
-            print(f"Error loading profile: {e}")
+            logger.error("Error loading profile: {e}")
             return None
     
     def delete_profile(self, name: str) -> tuple:

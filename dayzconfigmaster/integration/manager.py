@@ -13,9 +13,12 @@ This module connects all the subsystems:
 - Metrics collection
 """
 
+import logging
 import json
 from pathlib import Path
 from typing import Optional, Dict, List
+
+logger = logging.getLogger(__name__)
 
 try:
     from ..scheduler.cron_scheduler import EventScheduler, EventType, CronEvent, BackupManager
@@ -129,10 +132,10 @@ class ServerManager:
                 results = self.hook_manager.execute_before_start()
                 for result in results:
                     if not result.success:
-                        print(f"Hook failed: {result.error}")
+                        logger.error("Hook failed: {result.error}")
             
             success, msg = self.process_controller.restart_server()
-            print(f"Server restart: {success} - {msg}")
+            logger.info("Server restart: {success} - {msg}")
             
             if self.hook_manager:
                 self.hook_manager.execute_after_start()
@@ -140,13 +143,13 @@ class ServerManager:
         # Message callback
         def on_message(event: CronEvent):
             msg = " ".join(event.params) if event.params else "Scheduled message"
-            print(f"Sending message: {msg}")
+            logger.info("Sending message: {msg}")
         
         # Backup callback  
         def on_backup(event: CronEvent):
             if self.backup_manager:
                 success, path = self.backup_manager.create_backup()
-                print(f"Backup: {success} - {path}")
+                logger.info("Backup: {success} - {path}")
         
         # Register callbacks
         self.scheduler.set_callback(EventType.RESTART, on_restart)
@@ -161,7 +164,7 @@ class ServerManager:
         if self.scheduler:
             self.scheduler.start()
         
-        print("ServerManager started")
+        logger.info("ServerManager started")
     
     def stop(self):
         """Stop all managed services."""
@@ -171,7 +174,7 @@ class ServerManager:
         if self.metrics_collector:
             self.metrics_collector.stop()
         
-        print("ServerManager stopped")
+        logger.info("ServerManager stopped")
     
     def get_status(self) -> Dict[str, any]:
         """Get current server status."""

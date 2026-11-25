@@ -10,10 +10,13 @@ Mod discovery module for scanning and identifying DayZ mods.
 Scans configured roots to find available mods and their metadata.
 """
 
+import logging
 import json
 import os
 from pathlib import Path
 from typing import Dict, List, Optional, Any
+
+logger = logging.getLogger(__name__)
 
 
 class ModInfo:
@@ -83,7 +86,7 @@ class ModDiscovery:
                         mod_info = self._read_mod_metadata(subdir)
                         found_mods.append(mod_info)
             except (OSError, PermissionError) as e:
-                print(f"Error scanning {root}: {e}")
+                logger.error("Error scanning {root}: {e}")
         
         return found_mods
     
@@ -142,7 +145,7 @@ class ModDiscovery:
                     break  # Found a metadata file, stop searching
                     
                 except Exception as e:
-                    print(f"Error reading {filepath}: {e}")
+                    logger.error("Error reading {filepath}: {e}")
         
         return ModInfo(
             name=name,
@@ -219,7 +222,7 @@ class ModLoader:
             
             self.enabled_mods = data.get("enabled_mods", [])
         except Exception as e:
-            print(f"Error loading mod config: {e}")
+            logger.error("Error loading mod config: {e}")
     
     def save(self):
         """Save current configuration."""
@@ -236,7 +239,7 @@ class ModLoader:
                 json.dump(data, f, indent=2)
         
         except Exception as e:
-            print(f"Error saving mod config: {e}")
+            logger.error("Error saving mod config: {e}")
     
     def enable_mod(self, path: str, side: str = "both") -> bool:
         """Enable a mod with specified side."""

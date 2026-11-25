@@ -11,6 +11,7 @@ Supports executing scripts at various points in the server lifecycle:
 - missionChanged - run when mission files change
 """
 
+import logging
 import os
 import subprocess
 import threading
@@ -18,6 +19,8 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 
 class HookType(Enum):
@@ -145,10 +148,10 @@ class HookManager:
                     self._hooks[hook_type].append(hook)
                     
                 except (ValueError, TypeError) as e:
-                    print(f"Invalid hook configuration: {e}")
+                    logger.error("Invalid hook configuration: {e}")
                     
         except Exception as e:
-            print(f"Error loading hooks: {e}")
+            logger.error("Error loading hooks: {e}")
     
     def save_hooks(self, config_path: Optional[str] = None):
         """
@@ -178,7 +181,7 @@ class HookManager:
                 json.dump({'hooks': hooks_data}, f, indent=2)
                 
         except Exception as e:
-            print(f"Error saving hooks: {e}")
+            logger.error("Error saving hooks: {e}")
     
     def add_hook(self, hook_type: HookType, program: str,
                  params: Optional[List[str]] = None) -> bool:
@@ -198,7 +201,7 @@ class HookManager:
         # Validate program exists or is a valid command
         prog_path = Path(program)
         if not prog_path.exists() and prog_path.is_absolute():
-            print(f"Warning: Program path does not exist: {program}")
+            logger.info("Warning: Program path does not exist: {program}")
         
         self._hooks[hook_type].append(hook)
         return True
@@ -264,7 +267,7 @@ class HookManager:
                 return_code=return_code
             )
             
-            print(f"Hook executed: {hook.type.value} -> {result}")
+            logger.info("Hook executed: {hook.type.value} -> {result}")
             return result
             
         except FileNotFoundError:

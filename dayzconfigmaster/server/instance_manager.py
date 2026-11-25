@@ -12,12 +12,15 @@ Handles:
 - Profile management
 """
 
+import logging
 import json
 import os
 import signal
 from pathlib import Path
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass, field, asdict
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -94,7 +97,7 @@ class InstanceManager:
                 instance = ServerInstance(**data)
                 self.instances[instance.name] = instance
             except Exception as e:
-                print(f"Error loading instance {instance_file}: {e}")
+                logger.error("Error loading instance {instance_file}: {e}")
 
     def save_instances(self):
         """Save all instances to disk."""

@@ -12,6 +12,7 @@ This module provides robust integration with Steam Workshop using:
 - All code governed by the SOVEREIGN INDIVIDUAL LICENSE.
 """
 
+import logging
 import os
 import json
 import shutil
@@ -20,6 +21,40 @@ import requests
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 from dataclasses import dataclass, field
+
+logger = logging.getLogger(__name__)
+
+
+def discover_steamcmd_dir() -> Optional[Path]:
+    """Locate a usable SteamCMD installation directory.
+
+    Discovery order (audit 0.2.6): env ``DCM_STEAMCMD_PATH`` → PATH lookup →
+    well-known locations. A candidate is usable only if it contains an
+    actual ``steamcmd.sh`` (or ``steamcmd``) **file**. Returns the containing
+    directory or None. (A former hardcoded repo path pointed at an empty
+    directory and silently disabled workshop downloads on every other box.)
+    """
+    candidates: List[Path] = []
+    env_override = os.environ.get("DCM_STEAMCMD_PATH", "").strip()
+    if env_override:
+        candidates.append(Path(env_override))
+    which_shutil = shutil.which("steamcmd")
+    if which_shutil:
+        candidates.append(Path(which_shutil).parent)
+    candidates.extend([
+        Path.home() / ".steamcmd",
+        Path.home() / "Steam" / "steamcmd",
+        Path("/usr/share/steam/steamcmd"),
+        Path("/opt/steam/steamcmd"),
+        Path("/usr/local/steamcmd"),
+    ])
+    for candidate in candidates:
+        launcher = candidate / "steamcmd.sh"
+        if not launcher.is_file():
+            launcher = candidate / "steamcmd"
+        if launcher.is_file():
+            return candidate
+    return None
 
 
 @dataclass
@@ -195,7 +230,7 @@ class SteamWorkshopAPI:
             return True, items
         
         except Exception as e:
-            print(f"Search error: {e}")
+            logger.error("Search error: {e}")
             # Fallback to browser-based search
             from .browser import WorkshopBrowser
             browser = WorkshopBrowser()
@@ -235,33 +270,9 @@ class SteamWorkshopAPI:
         """Download using steamcmd."""
         try:
             from .steamcmd import ConsoleVisibleSteamCmd, BaseSteamCmd
-            
-            # Discover steamcmd: PATH first, then well-known locations.
-            # (A former hardcoded repo path pointed at an empty directory
-            # and silently disabled workshop downloads on every other box.)
-            steamcmd_path: Optional[Path] = None
-            env_override = os.environ.get("DCM_STEAMCMD_PATH", "").strip()
-            candidates: List[Path] = []
-            if env_override:
-                candidates.append(Path(env_override))
-            which_shutil = shutil.which("steamcmd")
-            if which_shutil:
-                candidates.append(Path(which_shutil).parent)
-            candidates.extend([
-                Path.home() / ".steamcmd",
-                Path.home() / "Steam" / "steamcmd",
-                Path("/usr/share/steam/steamcmd"),
-                Path("/opt/steam/steamcmd"),
-                Path("/usr/local/steamcmd"),
-            ])
-            for candidate in candidates:
-                launcher = candidate / "steamcmd.sh"
-                if not launcher.is_file():
-                    launcher = candidate / "steamcmd"
-                if launcher.is_file():
-                    steamcmd_path = candidate
-                    break
-            
+
+            steamcmd_path = discover_steamcmd_dir()
+
             if not steamcmd_path:
                 return False, "SteamCMD installation not found. Please install SteamCMD."
             
