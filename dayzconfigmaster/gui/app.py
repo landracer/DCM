@@ -2087,6 +2087,10 @@ Trader2 {
                 self.root.after_cancel(self._core_save_after_id)
             except tk.TclError:
                 pass
+        # Debounce only on a real, live root: _safe_after would run the save
+        # synchronously (defeating the debounce) when headless.
+        if not self._is_valid_tk_root():
+            return
         self._core_save_after_id = self.root.after(
             300, self._core_save_selected_instance_override
         )
@@ -6051,7 +6055,7 @@ Requirements:
         )
         self.version_currency_detail.pack(fill=tk.X, pady=(3, 0))
         # Initial check shortly after startup (non-blocking).
-        self.root.after(1500, self._refresh_version_currency)
+        self._safe_after(1500, self._refresh_version_currency)
         # ---------------------------------------------------------------------
 
 
