@@ -117,12 +117,68 @@ shows a confirmation dialog when XML modifications are also enabled.
 4. Delete or fix the offending XML file.
 5. Start the server again.
 
+## Version currency (the v1.30 incident and the guards that killed it)
+
+On 2026-11-23 Steam silently auto-updated the base DayZServer install to
+v1.30 while all four managed instances kept August-era runtime copies
+(instance binaries, a shared `Steam/` state symlink, missing new stock map
+`nasdara`). Quick-skip reported "nothing changed" and every start failed with
+zero logs. Everything below exists because of that incident.
+
+### Guards now in place
+
+1. **Base fingerprint in the deployment manifest.**
+   `dcm_deployed_manifest.json` records a `base_fingerprint_token` (exe
+   stat + `dta/*.pbo` inventory hash + detected stock maps + version from
+   the newest RPT). Any change invalidates quick-skip — no code path may
+   weaken `compute_quick_skip_status()`.
+2. **Drift detection** (`dzl instance drift -i N` / preflight / GUI "Version
+   Currency" banner): stale binary copies, shared `Steam/` symlinks, broken
+   runtime links, missing binary, and newly-appeared base stock maps are each
+   reported with a fix id (`STALE_BINARY`, `SHARED_RUNTIME_STATE`,
+   `NEW_BASE_MAP`, `NO_BINARY`, …).
+3. **Refresh from base server** (GUI button, or `dzl instance refresh -i N`):
+   removes stale binaries + shared state symlinks, re-links runtime files
+   (including new stock maps), redeploys mod wrappers/keys, rewrites the
+   manifest with the fresh fingerprint. It never touches `profiles/`,
+   `mpmissions/`, `players.db`, or `storage_1/`.
+4. **Launch telemetry**: every start attempt writes
+   `logs/dcm_launch_<instance>_<ts>.log` in the instance (exact command,
+   isolated env, exit code, RPT tail, classified cause).
+5. **Stock-map auto-detection**: stock worlds are read live from the base
+   install's `mpmissions/dayzOffline.*` — a new map can no longer be mistaken
+   for a custom map.
+6. **Base update workflow**: `dzl update check-server` (Steam build probe,
+   never guesses), `dzl update update-server` (explicit, confirmed steamcmd
+   run), then refresh instances. `dzl update check-cfg-fields` flags new
+   stock `serverDZ.cfg` fields the generator does not know yet.
+
+### Filesystem safety helpers (mandatory for destructive ops)
+
+All deletes/restores go through `dayzconfigmaster/utils/safe_fs.py`:
+`safe_rmtree(path, must_be_under=...)` and `safe_restore(src, dst,
+backup_root=...)` refuse out-of-tree targets, traversal (`../../`), and
+file-as-backup sources **before** touching the live install; restores are
+two-step (staged rename) so an interrupted restore never leaves a half-
+deleted server. Backup retention keys off the timestamp embedded in the
+backup **directory name**, never mtime.
+
+### Recommended workflow after a DayZ server update
+
+1. `dzl update check-server` (or watch the GUI Version Currency banner).
+2. Stop all instances, then `dzl update update-server` (confirm).
+3. `dzl instance drift -i N` per instance (or use GUI Refresh on each).
+4. `dzl instance refresh -i N` until drift reports clean.
+5. Start one instance, check its launch log + RPT for the new version line,
+   then start the rest.
+
 ## For developers
 
 * `DeploymentOptions` lives in `dayzconfigmaster/config/per_instance_config.py`.
 * The UI builder is `_build_deployment_options_frame()` in
   `dayzconfigmaster/gui/app.py`.
 * `_prepare_instance_files()` reads the saved options and gates every step.
+* The start sequence is orchestrated by `dayzconfigmaster/server/deployment_pipeline.py` (`run_deployment_pipeline`); the GUI method is a thin adapter. Confirmations default to DENY for non-interactive callers.
 * Storage backups are implemented in `dayzconfigmaster/backups/storage_backup.py`.
 * CLI tool: `tools/backup_instance_storage.py`.
 

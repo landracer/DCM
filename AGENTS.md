@@ -18,7 +18,7 @@ management, workshop/mod integration, and safety preflight checks.
 ## Commands
 
 - Install: `pip install -e .[dev]`
-- Test: `python -m pytest` (310+ tests, ~5s)
+- Test: `python -m pytest` (350+ tests, ~7s, no network/display needed)
 - Coverage: `python -m pytest --cov=dayzconfigmaster` — floor set in
   `pyproject.toml` (`fail_under = 28`), ratchet upward, never down.
 - Lint: `ruff check dayzconfigmaster tests` — must stay clean.
@@ -45,13 +45,20 @@ management, workshop/mod integration, and safety preflight checks.
 - `gui/app.py` — Tkinter god-class (~12k lines, being decomposed per
   AUDIT-REMEDIATION-PLAN.md Phase 3; add new UI to `gui/dayztabs/*` when
   possible, not to app.py).
-- `server/` — deployment (non-GUI deployer), process_controller (launch/
-  stop), instance_preflight (pre-start checks), drift_check +
-  version_fingerprint (base-update drift), launch_diagnostics (launch
-  telemetry + failure classification), port_key_check (ports, bikeys).
+- `server/` — deployment_pipeline (**the** start-sequence orchestrator; GUI
+  `_prepare_instance_files` is a thin adapter — put new deploy steps here,
+  covered by tests/test_deployment_pipeline.py), process_controller (launch/
+  stop + telemetry watcher), instance_preflight (pre-start checks),
+  drift_check + version_fingerprint + base_update (base-update drift,
+  Steam build probe), deployment_pipeline.compute_instance_currency
+  (version-currency snapshot feeding the GUI banner), launch_diagnostics
+  (launch telemetry + failure classification), port_key_check (ports,
+  bikeys).
 - `config/` — cfg generation, models, per-instance config + deployment
   options, deployment_manifest (quick-skip), mission_registry (stock vs
-  custom maps; `nasdara` etc.).
+  custom maps; detect against the live base install), cfg_drift (stock
+  serverDZ.cfg keys vs GENERATOR_KNOWN_KEYS — register new generator
+  fields there or the golden test fails).
 - `backups/` + `scheduler/cron_scheduler.py` — backup stacks (dedupe planned
   in Phase 3.5); retention is name-timestamp based (`safe_fs.backup_age_reference`).
 - `mods/` + `config/mod_integration.py` — two integration engines (merge

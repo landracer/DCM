@@ -36,6 +36,7 @@ This folder contains comprehensive configuration documentation:
 ### Server Management
 • **server-control.md** - Unified Server Control with General Settings, Mod Selection, Mod Integration, Ban List & Players, and Logs & Diagnostics inner tabs
 • **multi-instance-manager.md** - Running multiple server instances on same hardware
+• **version-currency.md** - Base-server update detection, instance drift checks, refresh workflow, and the Version Currency banner
 • **core-profiles.md** - Save, load, import, and export Core serverDZ.cfg settings and per-instance overrides
 
 ### Modding & Workshop

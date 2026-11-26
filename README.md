@@ -120,6 +120,13 @@ dzl instance create --name production --port 2304
 dzl instance list
 dzl instance enable --name staging
 
+# Version currency (keeps instances in step with Steam base-server updates)
+dzl update check-server            # Steam build probe for app 221100
+dzl update update-server           # run steamcmd app_update (asks to confirm)
+dzl instance drift -i 1            # compare instance runtime vs base install
+dzl instance refresh -i 1          # re-link/re-copy runtime files from base
+dzl update check-cfg-fields        # warn about new stock serverDZ.cfg fields
+
 # Configuration
 dzl config get --key max_players
 dzl config set --key max_players --value 100
@@ -232,15 +239,33 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list.
 
 ## Testing
 
-Run the test suite with pytest:
+Run the test suite with pytest (CI runs this on Python 3.10/3.12/3.13):
 
 ```bash
-python3 -m pytest tests/ -q
+pip install -e .[dev]
+python3 -m pytest tests/ -q                 # ~350 tests, no network/display needed
+python3 -m pytest --cov=dayzconfigmaster    # coverage floor enforced (pyproject.toml)
+ruff check dayzconfigmaster tests           # lint gate
 ```
 
-The suite currently covers configuration parsing, economy XML editing, deployment, mod integration, backup/restore, preflight checks, mod presets, and aircraft lifetime normalization.
+The suite covers configuration parsing, economy XML editing, the deployment
+pipeline (headless orchestrator), mod integration, backup/restore safety
+guards (path traversal, retention), base-update drift detection and refresh,
+version-currency snapshots, launch diagnostics, the CLI (subprocess tests),
+steamcmd discovery/command construction, preflight checks, mod presets, and
+aircraft lifetime normalization.
 
 ## Troubleshooting
+
+### Instance won't start (or behaves oddly) after a DayZ update
+Check the version fingerprint first — Steam may have auto-updated the base
+install while your instances kept stale runtime files. The **Server Control →
+Version Currency** banner shows the base version, update availability, and
+per-instance drift; or run `dzl instance drift -i N`. Fix with **Refresh from
+base server** (GUI) or `dzl instance refresh -i N`. Launch attempts are
+recorded in `logs/dcm_launch_<instance>_<timestamp>.log` inside the instance
+with a classified cause (port in use, mission not found, BattlEye init,
+version mismatch, …) when the server dies early.
 
 ### Server fails to start with "attempt to write a readonly database"
 Run **Start Server** after the latest deploy. The preflight engine checks `players.db` writability and filesystem attributes, and offers to repair permissions before the server boots.

@@ -55,7 +55,7 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 - [x] **0.2.5 Port-conflict detection at preflight** — probe game/query/steam ports before launch; if occupied (e.g. virgin control server on 2302), report exactly which PID holds it instead of failing silently.
 - [x] **0.2.6 SteamCMD discovery** — replace `workshop/api.py:239` hardcoded repo path with: config value → PATH lookup → known locations; validate the found `steamcmd.sh` is executable.
 - [ ] **0.2.7 Live verification with user present** *(2026-11-24: automated live boot PASSED — see status log; interactive GUI confirmation pending user)* — stop virgin control (or use spare ports), run DCM "Start in Terminal" on server1, capture the new launch log + RPT, confirm boot to "Mission loaded", then server2/3/4. Record result in Status log.
-- [ ] **0.2.8 Version-currency dashboard (small)** — Server Control header shows: base version/fingerprint date, per-instance: runtime up-to-date?, #drifted items, #missing keys, quick-skip eligible. Cheap, and it makes this whole failure class visible forever after.
+- [x] **0.2.8 Version-currency dashboard (small)** — *Implemented 2026-11-25 as the Server Control 'Version Currency' banner:* base version + stock maps, Steam update availability, cfg-field-drift warning, per-instance drift/missing-keys/quick-skip lines via headless `compute_instance_currency()`. Live-verified: v1.30 base + all 4 instances up-to-date.
 
 ---
 ## PHASE 1 — Safety hardening (audit §1) — P1
@@ -93,8 +93,8 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 - [ ] **3.4** Merge mod-integration engines: single `mods/integration/` package; `config/mod_integration.py` classification/heuristics become `mods/integration/classify.py`; keep public import shims for one release, then remove.
 - [ ] **3.5** Merge backup stacks: `backups/manager.py` + `cron_scheduler.BackupManager` + `backups/storage_backup.py` + `backups/instance_storage.py` → one `backups/` package, one restore implementation (Phase 1 guards), one retention implementation (name-based).
 - [ ] **3.6** Orphan subsystems — decide & execute each: `integration/manager.py`, `discord/`, `metrics/`, `hooks/`, `mcp/`, `gui/system_tray*.py`, `economy/ce_num.py`, `banlist/manager.py`. Options: wire into GUI/CLI, move to `labs/` with README, or delete. Default: delete unless wired by end of Phase 4.
-- [ ] **3.7** Kill triple-import fallbacks (63 blocks / 17 files): package-relative imports only; support `python -m dayzconfigmaster` + `dzl` entry point; single `main.py` shim.
-- [ ] **3.8** Replace remaining `print()` (~280) with `logging` in non-GUI modules; GUI writes to its log pane via one helper.
+- [ ] **3.7** Kill triple-import fallbacks *(2026-11-25 sweep: 63 `except ImportError` blocks remain, 18 in gui/app.py)*: package-relative imports only; support `python -m dayzconfigmaster` + `dzl` entry point; single `main.py` shim *(entry points already work: `dzl` console script + `python -m dayzconfigmaster.cli.handler`; what remains is deleting the 2nd/3rd fallback branches)*.
+- [ ] **3.8** *(partial, 2026-11-25)* 57 prints → module loggers across 17 library modules (server, backups, workshop, mods, config, scheduler, hooks, git, metrics, discord, build). Remaining: cli/handler (154) and setup/wizard (36) — these are stdout UIs where print is correct; decide whether to reclassify or convert.
 
 ---
 
@@ -103,7 +103,7 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 - [x] **4.1** Tests for every Phase 1 fix (restore guards, retention, rcon error, port probe, key-sync, steamcmd discovery).
 - [x] **4.2** CLI tests via subprocess *(8 subprocess tests: drift/refresh round-trip on fake base, config set/get, update check/update-server guards)* with tmp projects root — minimum: `instance list`, `config get/set`, `preflight`, `backups list/restore`, `economy list`.
 - [x] **4.3** `test_deployment_pipeline.py` *(lands with 3.1 — 9 headless tests)* + fingerprint-forces-refresh covered by test_version_fingerprint/test_deployment_manifest + CLI subprocess drift→refresh→clean round-trip in test_cli_subprocess.py.
-- [ ] **4.4** Workshop/steamcmd tests *(discovery order live-verified; mocked subprocess tests deferred)*: discovery order, missing steamcmd, download command construction (mock subprocess).
+- [x] **4.4** Workshop/steamcmd tests *(test_steamcmd_workshop.py, 9 tests)*: discovery extracted to `discover_steamcmd_dir()` (env→PATH→known dirs, launcher-file required); mocked-subprocess tests for discovery order, empty-dir rejection, honest not-found, `+workshop_download_item 221100` command shape, failure/timeout messages.
 - [ ] **4.5** Golden-file tests: `cfg_generator` output vs checked-in expected `serverDZ.cfg` per known-good version; refresh per DayZ bump → config-field drift alarm.
 - [ ] **4.6** Optional-but-valuable e2e smoke: with a real `DayZServer` binary, launch in terminal mode, 15s timeout, assert RPT reaches "Mission loaded", then kill. Skip in CI; run locally as `make smoke`.
 
@@ -115,9 +115,9 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
 
 - [x] **5.1** `DayZVersionFingerprint` module *(delivered as `server/version_fingerprint.py` in Phase 0)*: exe stat + version string from RPT header, `dta/*.pbo` inventory hash, stock-map set detected in `mpmissions/`. Recorded on every successful deploy.
 - [x] **5.2** Stock-map registry auto-sync (`detect_stock_worlds`; deploy gate uses live base): detect new/removed `dayzOffline.*` folders in the base install → auto-register as stock world (kills the `nasdara`-class bug permanently; `mission_registry.py` reads base install, falls back to hardcoded set).
-- [ ] **5.3** cfg-field drift: parse base `serverDZ.cfg` keys vs generator's known keys; unknown field in a new stock cfg → warning + one-click "add field to generator/UI".
-- [x] **5.4** `dzl update check-server` + `dzl update update-server` + `dzl instance drift/refresh` (SteamCMD app 221100 probe) → "new server version available" banner; explicit user-triggered "Update base server + refresh all instances" workflow (stop instances → steamcmd app_update → refresh pipeline → start).
-- [ ] **5.5** Docs: new wiki page `version-currency.md` + DEPLOYMENT_SAFETY.md update + SKILL.md update ("instance won't start → check version fingerprint first").
+- [x] **5.3** cfg-field drift: `config/cfg_drift.py` parses the stock base cfg vs an explicit GENERATOR_KNOWN_KEYS registry (golden test keeps them in sync); unknown stock fields warn in the CLI (`dzl update check-cfg-fields`) and in the GUI Version Currency banner. ('One-click add to generator' intentionally not built — adding a field is a code change anyway.)
+- [x] **5.4** `dzl update check-server` + `dzl update update-server` + `dzl instance drift/refresh` (SteamCMD app 221100 probe) + GUI "NEW SERVER VERSION AVAILABLE" line in the Version Currency banner (2026-11-25) pointing at the CLI update flow. Scope note: the update run itself is deliberately CLI-only (steamcmd + explicit confirmation); the GUI surfaces availability + per-instance drift and the existing per-instance 'Refresh from base server' closes the loop.
+- [x] **5.5** Docs *(SKILL.md does not exist in this repo; its intent landed in README + AGENTS.md)*: new wiki page `06-configuration/version-currency.md` (+wiki index entry), Server Control wiki section for the banner, DEPLOYMENT_SAFETY.md "Version currency" + safe_fs sections, README troubleshooting ("instance won't start → check version fingerprint first") + new CLI commands + testing section, CHANGELOG audit-remediation block, AGENTS.md architecture map.
 
 ---
 
@@ -169,3 +169,9 @@ Instances (`~/Documents/DayZProjects/instances/server1..4`):
   - `gui/app.py::_prepare_instance_files` shrank 423 → 58 lines: builds `DeploymentSteps` from bound methods, wires `log`/`confirm` to the Tk log pane and `messagebox`, returns `outcome.as_tuple()` (call sites unchanged).
   - `tests/test_deployment_pipeline.py`: 9 headless tests (ordering, early-failure paths, deny-confirmation fail-safe, empty-root fallback, cfg failure propagation) — the pipeline was previously only reachable through the GUI.
   - Adapter smoke run against the live base install path with stub steps: contract verified. Suite: 332 passing; ruff clean; coverage 30.0%.
+- **2026-11-25 (full sweep + docs UTD)** — Source-of-truth audit and documentation pass:
+  - Sweep corrections: **5.4** had been ticked while the GUI banner did not exist — built it (Version Currency panel: base version/maps, Steam probe, cfg-drift warning, per-instance drift/keys/quick-skip via new headless `compute_instance_currency()`), verified headlessly against the live base (v1.30 maps incl. nasdara; 4 instances up-to-date). Ticked **0.2.8** (same feature).
+  - **4.4** closed: `discover_steamcmd_dir()` extracted from workshop api + 9 mocked-subprocess tests. **5.3** closed: `config/cfg_drift.py` + `dzl update check-cfg-fields` + golden key-sync test (7 tests). **3.8** partially closed: 57 library prints → loggers (17 modules; cli/wizard/tools intentionally keep prints — they are stdout UIs).
+  - Docs now UTD: README (CLI reference, testing, fingerprint-first troubleshooting), DEPLOYMENT_SAFETY.md (Version currency + safe_fs + post-update workflow), new wiki `version-currency.md` + Server Control banner section + wiki index, CHANGELOG audit block (+ fixed mangled header), AGENTS.md architecture map (deployment_pipeline, cfg_drift, test count).
+  - Known pre-existing defect flagged for 3.6: `discord/bot.py` raises NameError at import when the discord lib is missing (fallback import binds the wrong names).
+  - Suite: 352 passing; ruff clean; coverage floor 28 held.

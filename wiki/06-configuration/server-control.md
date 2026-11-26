@@ -57,6 +57,25 @@ Before configuring any servers, set your DayZ installation paths:
 
 > 💡 **Tip**: Use the "Browse" buttons next to each path field to select directories visually.
 
+### Version Currency
+
+Below the paths, the **Version Currency** panel shows at a glance whether your
+servers are in step with the base install (auto-checked shortly after startup,
+re-run any time with **Check**):
+
+- **Base** line: version parsed from the newest base RPT + the stock map set
+  detected live in the base install's `mpmissions/`.
+- **Steam build** line: whether a newer dedicated-server build (app 221100) is
+  available. Requires a Steam Web API key in config; shows *probe:
+  unavailable* rather than guessing when there is none.
+- **cfg-field drift** warning when a DayZ update adds stock `serverDZ.cfg`
+  fields the generator doesn't manage yet.
+- One line per instance: `up-to-date` or `DRIFT (n: CODES)` with missing-bikey
+  counts and whether the next start can quick-skip.
+
+If any instance reports drift, use **Refresh from base server** on it (or
+`dzl instance refresh -i N`). Full details: [version-currency.md](version-currency.md).
+
 ---
 
 ## Single Server Configuration

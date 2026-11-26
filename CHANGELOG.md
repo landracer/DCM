@@ -1,8 +1,41 @@
-hangelog
+# Changelog
 
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+
+### Added — audit remediation (Phases 0–5, 2026-11-24/25)
+
+- **Version currency**: base-install fingerprint in the deployment manifest
+  (quick-skip never survives a Steam base update), per-instance drift checks
+  (`dzl instance drift -i N`), safe refresh (`dzl instance refresh -i N` /
+  GUI "Refresh from base server"), Steam build probe + explicit update flow
+  (`dzl update check-server` / `update-server`, app 221100), and a **Version
+  Currency banner** on the Server Control tab (base version/maps, update
+  availability, per-instance drift + quick-skip eligibility).
+- **Launch diagnostics**: every start writes
+  `logs/dcm_launch_<instance>_<ts>.log` (command, env, exit code, RPT tail)
+  and classifies known failures (port in use, mission/world missing, Steam
+  init, BattlEye init, version mismatch, signature, permissions …).
+- **Preflight**: UDP port-conflict detection with holder-PID attribution,
+  bikey-sync check, stale mod-integration reconciliation, SteamCMD discovery
+  via env/PATH/known locations (hardcoded repo path removed).
+- **Cfg-field drift**: `config/cfg_drift.py` + `dzl update check-cfg-fields`
+  flag stock `serverDZ.cfg` fields the generator doesn't manage (GUI banner
+  shows them too).
+- **Safety**: all destructive filesystem operations now route through
+  `utils/safe_fs.py` (root containment, traversal + file-as-backup refusal,
+  symlink safety); backup retention keys off backup-name timestamps; RCon
+  never defaults to `"rcon"`; no hardcoded user paths or `os.system` remain.
+- **Deployment pipeline extracted** from the GUI (`server/deployment_pipeline.py`):
+  fully headless-testable start sequence; GUI keeps a thin adapter; pipeline
+  confirmations default to deny for non-interactive callers.
+- **Engineering baseline**: GitHub Actions CI (3.10/3.12/3.13), `ruff` gate,
+  coverage floor, `[dev]` extras, `AGENTS.md`; library `print()` calls
+  converted to logging.
+- **Tests**: suite grew ~290 → 350+ incl. safety regressions, base update,
+  CLI subprocess, steamcmd mocking, deployment pipeline, version currency,
+  cfg drift.
 
 ### Added
 
