@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.1.0]
+
+### Added — public release prep (2026-11-26)
+
+- **One-click launchers**: `start.sh` (Linux/macOS) and `start.bat` (Windows)
+  detect Python 3.10+, create a private `.venv`, install everything, and
+  launch. `./start.sh cli ...` and `./start.sh test` too. Clone → run, no
+  manual pip steps.
+- `python -m dayzconfigmaster` entry point; version is now single-sourced
+  from package metadata (2.1.0) and reported by the workshop API user-agent.
+- README rewritten as the landing page: clone-and-run table per OS, feature
+  pitch, per-OS install guide, refreshed project tree.
+
+### Fixed / security
+
+- Root `serverDZ.cfg` replaced with a sanitized `CHANGEME` sample (previous
+  revision contained real server credentials — rotate them if that server is
+  still live).
+- All machine-specific paths removed from shipped sources, tools, and docs;
+  the regression test now also scans `tools/`, `wiki/`, and root docs.
+- Removed tracked build junk (egg-info, debug dumps, 28k-line wiki blob,
+  dead steamcmd symlink, stale root `__init__.py`).
+- Both bare `except:` handlers in the GUI fixed (clipboard + settings
+  export); ruff `E722` re-enabled and clean.
+- All license-header URLs updated for the repo move to `landracer/DCM`.
+
 ## [Unreleased]
 
 ### Added — audit remediation (Phases 0–5, 2026-11-24/25)

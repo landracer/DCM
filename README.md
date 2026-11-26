@@ -260,14 +260,14 @@ DayzConfigMaster/
 │   ├── build/               # PBO build cache, preflight rules, build service
 │   ├── cli/                 # Command-line interface (dzl command)
 │   ├── config/              # Configuration parsing, validation, generation
-│   ├── discord/             # Discord bot integration
+│   ├── discord/             # Discord bot integration (experimental, not wired into the GUI)
 │   ├── economy/             # Central Economy XML parsers (types, events, globals, ...)
 │   ├── git/                 # Git repository helpers
 │   ├── gui/                 # Tkinter GUI components, tabs, and app shell
 │   ├── hooks/               # Server lifecycle hooks
 │   ├── integration/         # Server manager integration
 │   ├── logs/                # Log tailing and diagnostics
-│   ├── mcp/                 # Model Context Protocol server
+│   ├── mcp/                 # Model Context Protocol server (experimental, standalone)
 │   ├── metrics/             # Runtime metrics collection
 │   ├── mods/                # Mod discovery, PBO building, integration
 │   ├── rcon/                # RCon client
@@ -310,6 +310,9 @@ See [CHANGELOG.md](CHANGELOG.md) for the full list.
 Run the test suite with pytest (CI runs this on Python 3.10/3.12/3.13):
 
 ```bash
+./start.sh test                     # that's it (Linux/macOS)
+
+# or manually:
 pip install -e .[dev]
 python3 -m pytest tests/ -q                 # ~350 tests, no network/display needed
 python3 -m pytest --cov=dayzconfigmaster    # coverage floor enforced (pyproject.toml)
@@ -362,11 +365,11 @@ This software is governed by the SOVEREIGN INDIVIDUAL LICENSE (see [LICENSE](LIC
 | `server/pid_tracker.py` | State file based PID tracking across sessions |
 | `workshop/api.py` | Robust Steam Web API + SteamCMD downloads (NEW) |
 | `build/cache.py` | Content-hash based build caching for skips |
-| `mcp/server.py` | JSON-RPC server with named pipes/Unix sockets |
+| `mcp/server.py` | JSON-RPC server with named pipes/Unix sockets (experimental; not launched by the GUI) |
 
 ## How to Use
 
-1. Run the application: `python3 main.py`
+1. Launch the app: `./start.sh` (Linux/macOS) or `start.bat` (Windows)
 2. Navigate through the tabs to access different configuration sections:
    - **Workspace**: Overview and quick links to documentation
    - **In-Game Settings**: Economy Core, Limits Definitions, Random Presets, Spawnable Types
