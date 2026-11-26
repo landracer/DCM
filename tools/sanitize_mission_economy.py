@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SOVEREIGN INDIVIDUAL LICENSE – Version 1.0
 # Copyright (c) 2026 DayzConfigMaster & landracer. All Rights Reserved.
-# https://github.com/landracer/DayZConfigMaster/LICENSE
+# https://github.com/landracer/DCM/LICENSE
 
 """Quarantine stale/corrupt root-level economy overrides.
 

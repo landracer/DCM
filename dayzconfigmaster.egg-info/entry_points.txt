@@ -1,2 +1,0 @@
-[console_scripts]
-dzl = dayzconfigmaster.cli.handler:main

@@ -1,6 +1,6 @@
 # SOVEREIGN INDIVIDUAL LICENSE – Version 1.0
 # Copyright (c) 2026 DayZConfigMaster & landracer. All Rights Reserved.
-# https://github.com/landracer/DayZConfigMaster/LICENSE
+# https://github.com/landracer/DCM/LICENSE
 
 """DayZ *base server* update workflow (Steam app 221100).
 

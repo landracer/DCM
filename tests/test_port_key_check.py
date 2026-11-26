@@ -1,6 +1,6 @@
 # SOVEREIGN INDIVIDUAL LICENSE - Version 1.0
 # Copyright (c) 2026 DayzConfigMaster & landracer. All Rights Reserved.
-# https://github.com/landracer/DayZConfigMaster/LICENSE
+# https://github.com/landracer/DCM/LICENSE
 
 """Tests for pre-launch port and mod-key checks (Phase 0.2.4/0.2.5)."""
 

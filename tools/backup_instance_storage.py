@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SOVEREIGN INDIVIDUAL LICENSE – Version 1.0
 # Copyright (c) 2026 DayzConfigMaster & landracer. All Rights Reserved.
-# https://github.com/landracer/DayZConfigMaster/LICENSE
+# https://github.com/landracer/DCM/LICENSE
 
 """Command-line tool to back up DayZ instance storage data.
 
@@ -9,20 +9,20 @@ This is intended to be run from cron for scheduled incremental backups.
 
 Examples:
     # Back up instance 1 with default 7-day retention
-    python3 tools/backup_instance_storage.py /home/sysadmin/Documents/DayZProjects/instances/server1
+    python3 tools/backup_instance_storage.py <projects-root>/instances/server1
 
     # Back up with 12-hour retention (keeps only the last 12 hours)
-    python3 tools/backup_instance_storage.py /home/sysadmin/Documents/DayZProjects/instances/server1 --retention 12
+    python3 tools/backup_instance_storage.py <projects-root>/instances/server1 --retention 12
 
     # Back up all instances under a projects root
-    python3 tools/backup_instance_storage.py /home/sysadmin/Documents/DayZProjects/instances --all
+    python3 tools/backup_instance_storage.py <projects-root>/instances --all
 
 Cron examples:
     # Every 12 hours
-    0 */12 * * * cd /home/sysadmin/Documents/git/DayzConfigMaster && /usr/bin/python3 tools/backup_instance_storage.py /home/sysadmin/Documents/DayZProjects/instances/server1
+    0 */12 * * * cd <dcm-checkout> && /usr/bin/python3 tools/backup_instance_storage.py <projects-root>/instances/server1
 
     # Every day at 3 AM for all instances
-    0 3 * * * cd /home/sysadmin/Documents/git/DayzConfigMaster && /usr/bin/python3 tools/backup_instance_storage.py /home/sysadmin/Documents/DayZProjects/instances --all
+    0 3 * * * cd <dcm-checkout> && /usr/bin/python3 tools/backup_instance_storage.py <projects-root>/instances --all
 """
 
 import argparse

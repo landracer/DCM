@@ -1,6 +1,6 @@
 # SOVEREIGN INDIVIDUAL LICENSE - Version 1.0
 # Copyright (c) 2026 DayzConfigMaster & landracer. All Rights Reserved.
-# https://github.com/landracer/DayZConfigMaster/LICENSE
+# https://github.com/landracer/DCM/LICENSE
 
 """Regression tests for Phase 1 safety hardening.
 
@@ -205,11 +205,12 @@ def test_rcon_requires_password() -> None:
 # Source hygiene: no hardcoded machine paths, no unguarded rmtree (1.2/1.4)
 # --------------------------------------------------------------------------
 
-def _grep_sources(pattern: str) -> list:
+def _grep_sources(pattern: str, extra_paths: tuple = ()) -> list:
     import subprocess
 
     out = subprocess.run(
-        ["grep", "-rn", pattern, "dayzconfigmaster", "--include=*.py"],
+        ["grep", "-rn", pattern, "dayzconfigmaster", *extra_paths,
+         "--include=*.py", "--include=*.md", "--include=*.cfg", "--include=*.toml"],
         capture_output=True,
         text=True,
         cwd=str(Path(__file__).resolve().parents[1]),
@@ -218,7 +219,16 @@ def _grep_sources(pattern: str) -> list:
 
 
 def test_no_hardcoded_home_paths_in_sources() -> None:
-    offenders = _grep_sources("/home/sysadmin")
+    # Scan the *shipped* surface: package, tools/, main.py, root docs.
+    # AUDIT-REMEDIATION-PLAN.md documents the historical incident (with
+    # /home/sysadmin paths) and is deliberately excluded.
+    offenders = [
+        line
+        for line in _grep_sources(
+            "/home/sysadmin", extra_paths=("tools", "wiki", "README.md")
+        )
+        if "AUDIT-REMEDIATION-PLAN.md" not in line
+    ]
     assert offenders == [], "hardcoded home paths found:\n" + "\n".join(offenders)
 
 

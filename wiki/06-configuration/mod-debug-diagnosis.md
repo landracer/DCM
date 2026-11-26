@@ -11,7 +11,7 @@ The fastest way to diagnose a mod conflict is to run the RPT analyzer:
 
 ```bash
 python3 tools/mod_debug_analyzer.py \
-  /home/sysadmin/Documents/DayZProjects/instances/server1/profiles/DayZServer_instance_1_*.RPT
+  <projects-root>/instances/server1/profiles/DayZServer_instance_1_*.RPT
 ```
 
 It reports:

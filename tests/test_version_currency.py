@@ -1,6 +1,6 @@
 # SOVEREIGN INDIVIDUAL LICENSE – Version 1.0
 # Copyright (c) 2026 DayzConfigMaster & landracer. All Rights Reserved.
-# https://github.com/landracer/DayZConfigMaster/LICENSE
+# https://github.com/landracer/DCM/LICENSE
 
 """Version-currency snapshot tests (audit 0.2.8 / 5.4 banner backend)."""
 

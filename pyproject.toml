@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dayzconfigmaster"
-version = "0.1.0"
+version = "2.1.0"
 description = "Cross-platform DayZ server & mod configuration master tool"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -46,7 +46,6 @@ ignore = [
     "F403",  # star imports (legacy)
     "F841",  # unused local variables (callback pattern)
     "E712",  # comparison to True/False (tkinter .get() semantics)
-    "E722",  # bare except (legacy safety nets)
     "E731",  # lambda assignment
     "W291",  # trailing whitespace (mass cosmetic churn deferred)
     "W292",  # missing newline at EOF

@@ -2,7 +2,7 @@
 # 
 # SOVEREIGN INDIVIDUAL LICENSE – Version 1.0
 # Copyright (c) 2026 DayzConfigMaster & landracer. All Rights Reserved.
-# https://github.com/landracer/DayZConfigMaster/LICENSE
+# https://github.com/landracer/DCM/LICENSE
 
 """
 DayZConfigMaster: A comprehensive, cross-platform DayZ server configuration editor.
@@ -122,4 +122,17 @@ __all__ = [
     "check_for_updates",
 ]
 
-__version__ = "2.1.0"
+def _resolve_version() -> str:
+    """Single source of truth: the installed package metadata (pyproject)."""
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            return version("dayzconfigmaster")
+        except PackageNotFoundError:  # running from a source tree, not installed
+            return "2.1.0"
+    except Exception:
+        return "2.1.0"
+
+
+__version__ = _resolve_version()

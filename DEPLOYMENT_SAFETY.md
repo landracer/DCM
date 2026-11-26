@@ -72,10 +72,10 @@ Use the standalone tool for cron-based backups:
 
 ```bash
 # Every 12 hours for instance 1
-0 */12 * * * cd /home/sysadmin/Documents/git/DayzConfigMaster && /usr/bin/python3 tools/backup_instance_storage.py /home/sysadmin/Documents/DayZProjects/instances/server1
+0 */12 * * * cd <dcm-checkout> && /usr/bin/python3 tools/backup_instance_storage.py <projects-root>/instances/server1
 
 # Every day at 3 AM for all instances
-0 3 * * * cd /home/sysadmin/Documents/git/DayzConfigMaster && /usr/bin/python3 tools/backup_instance_storage.py /home/sysadmin/Documents/DayZProjects/instances --all
+0 3 * * * cd <dcm-checkout> && /usr/bin/python3 tools/backup_instance_storage.py <projects-root>/instances --all
 ```
 
 Default retention is 7 days (`--retention 168`).  Older backups are purged

@@ -46,7 +46,7 @@ The system computes MD5 checksums of critical mod files on first run:
 from dayzconfigmaster.mods.sanity_check import ModChecker
 from pathlib import Path
 
-checker = ModChecker(Path("/home/sysadmin/.steam/steam/steamapps/workshop/content/221100"))
+checker = ModChecker(Path("~/.steam/steam/steamapps/workshop/content/221100"))
 results = checker.check_all_mods()
 
 for workshop_id, result in results.items():

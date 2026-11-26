@@ -1,18 +1,42 @@
-# DayZConfigMaster
+# DayZConfigMaster (DCM)
 
-SOVEREIGN INDIVIDUAL LICENSE – Version 1.0
-Copyright (c) 2026 DayzConfigMaster & landracer. All Rights Reserved.
-https://github.com/landracer/DayZConfigMaster/LICENSE
+**The all-in-one GUI + CLI for DayZ dedicated servers.** Configure, deploy,
+run and *keep alive* multiple server instances — mods, keys, missions,
+Central Economy XML, backups, RCon, scheduling — and survive DayZ updates
+without mystery-crashed servers.
 
-A comprehensive cross-platform DayZ server configuration editor with full feature parity to dayz-labs.
+> **Zero-fuss launch — clone and run:**
+>
+> | OS | Command |
+> |----|---------|
+> | **Linux / macOS** | `git clone git@github.com:landracer/DCM.git && cd DCM && ./start.sh` |
+> | **Windows** | `git clone git@github.com:landracer/DCM.git`, then run **`start.bat`** (double-click works too) |
+>
+> The launcher creates its own private Python environment and installs
+> everything on first run (~1 minute, one time). Python 3.10+ required
+> (tkinter is included in the standard installer).
 
-## Overview
+## Why DCM?
 
-This software is governed by the SOVEREIGN INDIVIDUAL LICENSE (see LICENSE file for details).
+- **Multi-instance control** — run server1..N from one window, each with its
+  own mods, mission, ports, and per-instance deployment options.
+- **Version currency** — Steam auto-updates your DayZ server; DCM detects the
+  drift, shows it on a banner, and heals every instance with one
+  **Refresh from base server** click. No more “my server died after the
+  DayZ update and there were no logs”.
+- **Launch diagnostics** — every start attempt is recorded
+  (`logs/dcm_launch_<instance>_<ts>.log`) with a classified cause: port in
+  use, version mismatch, BattlEye init, missing keys, wrong mission…
+- **Safety first** — every destructive operation is confirmation-gated and
+  path-guarded; player data is backed up before anything changes
+  ([DEPLOYMENT_SAFETY.md](DEPLOYMENT_SAFETY.md)).
+- **Workshop integration** — browse, download and update mods with SteamCMD,
+  auto-deploy `.bikey` files, detect mod/map version mismatches.
+- **25+ CLI commands** (`dzl`) for headless boxes and cron jobs.
 
-DayZConfigMaster is a Python-based GUI application designed to provide a complete solution for configuring DayZ server settings. It supports all major DayZ configuration files and provides an intuitive interface for managing server parameters, spawn limits, trader configurations, and more.
-
-This project has been ported from dayz-labs (.NET/WPF) with cross-platform support and enhanced features including:
+Built in Python (Tkinter GUI — no Electron, no web server) and works on
+**Windows, Linux and macOS**. Ported from dayz-labs (.NET/WPF) with feature
+parity and enhancements:
 
 - **25+ CLI commands** matching dayz-labs functionality
 - **Robust Workshop API** with Steam Web API integration
@@ -145,35 +169,72 @@ dzl config set --key max_players --value 100
 
 ## Requirements
 
-- Python 3.8+
-- Tkinter (usually included with Python)
-- requests library for workshop API
-- GitPython (optional - for git integration)
+- **Python 3.10+** (CI-tested on 3.10 / 3.12 / 3.13)
+- Tkinter (included with the standard python.org installer; on Debian/Ubuntu: `sudo apt install python3-tk`)
+- `requests` (workshop API), `GitPython` (git integration), `Pillow` (icons) — installed automatically by the launchers / `pip install -e .`
 
 ### Installation
 
+Just use the launcher — it creates a private venv and installs everything:
+
 ```bash
-cd /path/to/DayzConfigMaster
-python3 -m pip install -r requirements.txt
-python3 main.py
+./start.sh        # Linux/macOS
+start.bat         # Windows
 ```
 
-## Development Setup
+(Manual: `pip install -e .[dev]` — dependencies are declared in `pyproject.toml`.)
 
-1. Clone the repository:
+## Installation & Launch (per OS)
+
+The launcher scripts (`start.sh` / `start.bat`) handle **everything**: they
+create a private `.venv`, install the package, and launch. Nothing else to
+install, nothing to remember.
+
+### Linux
+
 ```bash
-git clone https://github.com/landracer/DayZConfigMaster.git
-cd DayZConfigMaster
+sudo apt install python3 python3-venv python3-tk   # Debian/Ubuntu (Fedora: python3-tkinter)
+git clone git@github.com:landracer/DCM.git
+cd DCM
+./start.sh                      # first run installs, then opens the GUI
+./start.sh cli instance list    # CLI (same commands as dzl)
+./start.sh test                 # run the test suite
 ```
 
-2. Install dependencies:
+### macOS
+
 ```bash
-pip install -r requirements.txt
+brew install python             # add python-tk if your brew python lacks Tk
+git clone git@github.com:landracer/DCM.git
+cd DCM
+./start.sh
 ```
 
-3. Run the application:
+> Note: DayZ dedicated servers ship for Windows/Linux only. On macOS, DCM is
+> great for building/validating configs, but the server itself should run on
+> Linux/Windows.
+
+### Windows
+
+```powershell
+git clone git@github.com:landracer/DCM.git
+cd DCM
+start.bat                       # or just double-click start.bat
+start.bat cli instance list
+```
+
+If Python 3.10+ is missing, the launcher tells you exactly what to install
+(https://www.python.org/downloads/ — the default install already includes
+tkinter).
+
+### Manual install (power users, any OS)
+
 ```bash
-python3 main.py
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -e .
+python main.py                   # GUI
+python -m dayzconfigmaster ...   # CLI (also available as `dzl ...`)
 ```
 
 ### Running CLI Without GUI
@@ -218,16 +279,23 @@ DayzConfigMaster/
 │   ├── utils/               # Utility functions
 │   └── workshop/            # Steam Workshop / SteamCMD integration
 ├── main.py                  # GUI application entry point
+├── start.sh                 # One-click launcher (Linux/macOS): venv + install + run
+├── start.bat                # One-click launcher (Windows)
 ├── tests/                   # pytest test suite
 ├── wiki/                    # User-facing documentation
-├── references/              # External reference material (ignored by git)
 ├── CHANGELOG.md             # Recent changes
-├── requirements.txt         # Python dependencies
+├── DEPLOYMENT_SAFETY.md     # Safety policy + version-currency runbook
+├── requirements.txt         # Python dependencies (the launchers use pyproject)
 └── README.md                # This file
 ```
 
 ## Recently Added Subsystems
 
+- **Version Currency banner** — base version/update availability + per-instance drift/quick-skip status on Server Control; see [wiki/06-configuration/version-currency.md](wiki/06-configuration/version-currency.md).
+- **Launch diagnostics** — per-attempt launch logs with classified failure causes.
+- **Base-drift refresh** — `dzl instance drift/refresh`, GUI "Refresh from base server".
+- **Cfg-field drift** — flags new stock `serverDZ.cfg` fields the generator doesn't manage (`dzl update check-cfg-fields`).
+- **One-click launchers** — `start.sh` / `start.bat` self-install everything.
 - **Instance Preflight** — filesystem and database health checks before server start.
 - **Deployment Manifest** — skip redundant deploy work when nothing has changed.
 - **Per-Instance Config & Backups** — instance-specific overrides plus storage/players.db backup and restore.

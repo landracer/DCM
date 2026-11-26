@@ -1,6 +1,6 @@
 # SOVEREIGN INDIVIDUAL LICENSE – Version 1.0
 # Copyright (c) 2026 DayzConfigMaster & landracer. All Rights Reserved.
-# https://github.com/landracer/DayZConfigMaster/LICENSE
+# https://github.com/landracer/DCM/LICENSE
 
 """
 Steam Workshop API Module - Comprehensive workshop management.
@@ -23,6 +23,15 @@ from typing import Dict, List, Optional, Tuple, Any
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
+
+
+def _dcm_version() -> str:
+    try:
+        from dayzconfigmaster import __version__ as _v
+
+        return _v
+    except Exception:
+        return "dev"
 
 
 def discover_steamcmd_dir() -> Optional[Path]:
@@ -96,7 +105,7 @@ class SteamWorkshopAPI:
         self.api_key = api_key or os.environ.get("STEAM_API_KEY")
         self.session = requests.Session()
         self.session.headers.update({
-            "User-Agent": "DayZConfigMaster/1.0"
+            "User-Agent": f"DCM/{_dcm_version()}"
         })
     
     def get_item_details(self, item_id: str) -> Optional[WorkshopItemInfo]:
